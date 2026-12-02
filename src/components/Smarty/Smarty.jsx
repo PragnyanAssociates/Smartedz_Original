@@ -1201,7 +1201,7 @@ const CSS = `
   --fh:'Plus Jakarta Sans','Fredoka',system-ui,sans-serif;--fb:'Plus Jakarta Sans','Nunito','Segoe UI',system-ui,sans-serif;font-family:var(--fb);letter-spacing:-.01em;color-scheme:light}
 .smy *{box-sizing:border-box}
 .smy button{font-family:inherit}
-.smy-launcher{position:fixed;z-index:9998;right:16px;bottom:14px;width:132px;height:152px;border:none;cursor:grab;touch-action:none;padding:0;overflow:visible;background:transparent;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:0;animation:smyFloat 3s ease-in-out infinite}
+.smy-launcher{position:fixed;z-index:9998;right:16px;bottom:calc(14px + env(safe-area-inset-bottom, 0px));width:132px;height:152px;border:none;cursor:grab;touch-action:none;padding:0;overflow:visible;background:transparent;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:0;animation:smyFloat 3s ease-in-out infinite}
 .smy-launcher.smy-dragging{animation:none;cursor:grabbing}
 .smy-fab-label{font-family:var(--fh);font-weight:800;font-size:12px;color:var(--brand);margin-left: 11px;margin-top:-35px}
 .smy-launcher.smy-call{animation:smyBounce .6s ease}
@@ -1213,8 +1213,11 @@ const CSS = `
 .smy-nudge:after{content:"";position:absolute;bottom:-7px;right:24px;width:14px;height:14px;background:var(--panel);border-right:1.5px solid var(--line);border-bottom:1.5px solid var(--line);transform:rotate(45deg)}
 @keyframes smyNudge{from{opacity:0;transform:translateY(8px) scale(.9)}to{opacity:1;transform:none}}
 @keyframes smyFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-7px)}}
-.smy-panel{position:fixed;z-index:9999;display:flex;flex-direction:column;overflow:hidden;right:20px;bottom:20px;width:400px;max-width:calc(100vw - 32px);height:min(660px,calc(100vh - 40px));background:var(--panel);border-radius:16px;box-shadow:var(--sh);border:1px solid var(--line);transition:width .28s cubic-bezier(.22,1,.36,1),height .28s cubic-bezier(.22,1,.36,1)}
-.smy-big{width:min(860px,calc(100vw - 32px));height:min(900px,calc(100vh - 40px))}
+/* Height uses dvh (dynamic viewport height) so the mobile address bar never
+   makes the panel taller than what's visible; the plain vh line is the
+   fallback for older browsers. bottom respects the device safe area. */
+.smy-panel{position:fixed;z-index:9999;display:flex;flex-direction:column;overflow:hidden;right:20px;bottom:calc(20px + env(safe-area-inset-bottom, 0px));width:400px;max-width:calc(100vw - 32px);height:min(660px,calc(100vh - 40px));height:min(660px,calc(100dvh - 40px));background:var(--panel);border-radius:16px;box-shadow:var(--sh);border:1px solid var(--line);transition:width .28s cubic-bezier(.22,1,.36,1),height .28s cubic-bezier(.22,1,.36,1)}
+.smy-big{width:min(860px,calc(100vw - 32px));height:min(900px,calc(100vh - 40px));height:min(900px,calc(100dvh - 40px))}
 .smy-pop{animation:smyPop .34s cubic-bezier(.22,1.2,.36,1)}
 @keyframes smyPop{from{transform:scale(.6) translateY(30px);opacity:0}to{transform:none;opacity:1}}
 .smy-head-bar{background:linear-gradient(130deg,var(--ga),var(--g2) 50%,var(--gb));color:#fff;padding:12px 14px;position:relative;flex:0 0 auto;min-height:98px;display:flex;align-items:center;gap:10px;overflow:hidden}
@@ -1382,6 +1385,37 @@ const CSS = `
 @keyframes smyTalk{0%{transform:scaleY(1)}50%{transform:scaleY(1.7)}100%{transform:scaleY(1)}}
 .smy-happy .smy-rig{animation:smyHop .5s ease 2}@keyframes smyHop{0%,100%{transform:translateY(0)}40%{transform:translateY(-8px)}}
 .smy-happy .smy-smile{opacity:0}.smy-happy .smy-grin{opacity:1}
-@media (max-width:440px){.smy-panel{right:10px;left:10px;bottom:10px;width:auto;max-width:none;height:calc(100vh - 20px);border-radius:14px}}
+/* ===== Responsive: never clip the header on phones / notched screens =====
+   On phones the panel is PINNED between the real top and bottom edges (plus
+   the device safe-area insets) instead of being sized with 100vh. That's what
+   stops the header being pushed up under the status bar / notch / address bar
+   when 100vh is reported taller than the visible area. top+bottom define the
+   height, so no height value is needed. */
+@media (max-width:440px){
+  .smy-panel{
+    right:10px; left:10px;
+    top:calc(env(safe-area-inset-top, 0px) + 10px);
+    bottom:calc(env(safe-area-inset-bottom, 0px) + 10px);
+    width:auto; max-width:none; height:auto; border-radius:14px;
+  }
+  /* slightly more compact header so everything fits a small width */
+  .smy-head-bar{min-height:86px; padding:10px 12px}
+  .smy-hero,.smy-hero-img{width:52px; height:52px}
+  .smy-user{font-size:14px}
+  .smy-brand{font-size:12px}
+  .smy-meta span{font-size:8.5px; padding:2px 7px}
+}
+/* The enlarge button is pointless on a phone (the panel already fills it) —
+   and it can overlap the close button on a narrow header. */
+@media (max-width:440px){ .smy-expand{display:none} }
+/* Short / landscape screens: shrink the header and avatars so the chat keeps
+   room and the top never gets clipped. */
+@media (max-height:600px){
+  .smy-head-bar{min-height:68px; padding:8px 12px}
+  .smy-hero,.smy-hero-img{width:44px; height:44px}
+  .smy-status{margin-top:5px}
+  .smy-meta{margin-top:4px}
+  .smy-mini,.smy-mini img{width:32px; height:32px}
+}
 @media (prefers-reduced-motion:reduce){.smy *{animation:none!important}}
 `;
