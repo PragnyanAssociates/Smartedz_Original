@@ -126,6 +126,16 @@ const RE_GREET  = /^\s*(hi+|hey+|hello+|heya|hiya|yo|hola|namaste|namaskaram|gre
 const RE_WHORU  = /(who\s*are\s*you|what('?s| is)\s*your\s*name|your\s*name|what\s*(can|do)\s*you\s*(do|help)|what are you|are you (a )?(bot|ai|robot)|introduce yourself)/i;
 const RE_BYE    = /^\s*(bye+|goodbye|see\s*you|good\s*night|cya|tata|ok bye|thank you bye)\b/i;
 
+// ---- Voice dictation languages. The Web Speech API does NOT auto-detect the
+//      spoken language — it only recognises the ONE language set on rec.lang.
+//      So the mic was English-only because rec.lang was hard-coded to 'en-IN'.
+//      The user picks the language here and it's remembered per device.
+const MIC_LANGS = [
+  { code: 'en-IN', label: 'EN', name: 'English' },
+  { code: 'hi-IN', label: 'हि', name: 'हिन्दी · Hindi' },
+  { code: 'te-IN', label: 'తె', name: 'తెలుగు · Telugu' },
+];
+
 // The two "important" quick chips shown by default per role (next to Suggest
 // questions + What's new). Role-aware so an admin never sees student cards.
 const IMPORTANT_BY_ROLE = {
@@ -556,6 +566,16 @@ export default function Smarty({ onNavigate }) {
   const wantListen = useRef(false);   // true while the mic should stay on
   const finalRef = useRef('');        // transcript committed so far
 
+  // Dictation language (English / Hindi / Telugu). The ref is what startListen
+  // reads, so a change takes effect immediately even mid-session; the state
+  // just drives the little picker UI. Remembered per device.
+  const [micLang, setMicLang] = useState('en-IN');
+  const [langOpen, setLangOpen] = useState(false);
+  const micLangRef = useRef('en-IN');
+  useEffect(() => {
+    try { const s = localStorage.getItem('smy_mic_lang'); if (s) { micLangRef.current = s; setMicLang(s); } } catch (_) {}
+  }, []);
+
   const stopListen = () => {
     wantListen.current = false;
     try { recRef.current && recRef.current.stop(); } catch (_) {}
@@ -565,7 +585,7 @@ export default function Smarty({ onNavigate }) {
     if (!SR) { setToast('Voice input isn’t supported on this browser — try Chrome.'); setTimeout(() => setToast(''), 2600); return; }
     try {
       const rec = new SR();
-      rec.lang = 'en-IN';
+      rec.lang = micLangRef.current || 'en-IN';   // English / Hindi / Telugu — user's choice
       rec.continuous = true;        // keep listening, don't stop after one phrase
       rec.interimResults = true;    // live words as you speak
       finalRef.current = (input ? input + ' ' : '');   // keep whatever is already typed
@@ -582,6 +602,9 @@ export default function Smarty({ onNavigate }) {
         if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
           setToast('Please allow microphone access.'); setTimeout(() => setToast(''), 2600);
           stopListen();
+        } else if (ev.error === 'language-not-supported') {
+          setToast('This language isn’t supported for voice on this browser — try Chrome.'); setTimeout(() => setToast(''), 3000);
+          stopListen();
         }
         // 'no-speech' / 'aborted' → ignore; onend will restart if still wanted
       };
@@ -596,6 +619,15 @@ export default function Smarty({ onNavigate }) {
       setListening(true);
       rec.start();
     } catch (_) { stopListen(); }
+  };
+  // Pick the dictation language. Saved per device; if the mic is already live,
+  // restart it so the new language takes effect straight away.
+  const chooseLang = (code) => {
+    micLangRef.current = code;
+    setMicLang(code);
+    try { localStorage.setItem('smy_mic_lang', code); } catch (_) {}
+    setLangOpen(false);
+    if (wantListen.current) { stopListen(); setTimeout(() => startListen(), 200); }
   };
   const celebrate = () => { setBurst(false); requestAnimationFrame(() => { setBurst(true); setTimeout(() => setBurst(false), 1700); }); };
 
@@ -979,6 +1011,25 @@ export default function Smarty({ onNavigate }) {
           <form className="smy-composer" onSubmit={onSend}>
             <input value={input} onChange={e => setInput(e.target.value)} placeholder={listening ? 'Listening… speak now' : 'Ask Smarty anything…'} aria-label="Ask Smarty" />
             {SR && (
+              <div className="smy-langwrap">
+                <button type="button" className="smy-lang" onClick={() => setLangOpen(o => !o)}
+                  title="Voice language" aria-label="Choose voice language">
+                  {MIC_LANGS.find(l => l.code === micLang)?.label || 'EN'}
+                </button>
+                {langOpen && (
+                  <div className="smy-langmenu" role="menu">
+                    {MIC_LANGS.map(l => (
+                      <button key={l.code} type="button" role="menuitem"
+                        className={`smy-langopt ${l.code === micLang ? 'on' : ''}`}
+                        onClick={() => chooseLang(l.code)}>
+                        {l.name}{l.code === micLang ? ' ✓' : ''}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {SR && (
               <button type="button" className={`smy-mic ${listening ? 'live' : ''}`} onClick={() => (listening ? stopListen() : startListen())} title={listening ? 'Stop listening' : 'Speak your question'} aria-label="Voice input">
                 {listening
                   ? <span className="smy-wave" aria-hidden="true"><i /><i /><i /><i /></span>
@@ -1351,6 +1402,14 @@ const CSS = `
 .smy-star{color:var(--ga);font-size:10px;flex:0 0 auto;transform:translateY(1px)}
 .smy-big .smy-guide{flex-direction:row;flex-wrap:wrap;gap:5px 26px}
 .smy-big .smy-guide-row{white-space:nowrap}
+/* voice language picker — a tiny chip left of the mic, with a pop-up menu */
+.smy-langwrap{position:relative;flex:0 0 auto}
+.smy-lang{min-width:34px;height:38px;padding:0 7px;border:1.5px solid var(--line);background:var(--panel);cursor:pointer;border-radius:11px;color:var(--muted);font-family:var(--fh);font-weight:800;font-size:12px;line-height:1;display:grid;place-items:center;transition:color .15s,border-color .15s,background .15s}
+.smy-lang:hover{color:var(--ga);border-color:color-mix(in srgb,var(--ga) 45%,var(--line))}
+.smy-langmenu{position:absolute;bottom:46px;right:0;z-index:5;background:var(--panel);border:1.5px solid var(--line);border-radius:11px;box-shadow:var(--sh);padding:5px;display:flex;flex-direction:column;gap:3px;min-width:170px;animation:smyNudge .18s ease both}
+.smy-langopt{text-align:left;border:none;background:transparent;cursor:pointer;font-family:var(--fb);font-weight:700;font-size:12.5px;color:var(--ink);padding:8px 10px;border-radius:8px;transition:background .12s}
+.smy-langopt:hover{background:color-mix(in srgb,var(--ga) 9%,var(--panel))}
+.smy-langopt.on{color:var(--ga);background:color-mix(in srgb,var(--ga) 12%,var(--panel))}
 /* dynamic voice button: clean mic at rest, animated sound bars while listening */
 .smy-mic{border:1.5px solid var(--line);background:var(--panel);cursor:pointer;width:38px;height:38px;border-radius:11px;flex:0 0 auto;display:grid;place-items:center;color:var(--muted);transition:color .15s,border-color .15s,background .15s}
 .smy-mic:hover{color:var(--ga);border-color:color-mix(in srgb,var(--ga) 45%,var(--line))}
