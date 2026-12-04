@@ -76,13 +76,14 @@ export default function Directory() {
     let alive = true;
     (async () => {
       try {
-        // ⚠️ CONFIRM THIS ENDPOINT. It should return this institution's
-        // academic years (the same list the Academics tab shows). If your
-        // route differs, change this one line. On any failure the list
-        // stays empty and the filter simply doesn't render — nothing breaks.
-        const res = await fetch(`${API_BASE_URL}/admin/academics/${user.institutionId}`);
-        const rows = await res.json();
-        if (alive && Array.isArray(rows)) setAcademicYears(rows);
+        // Academic years come from /admin/data (the same payload the Attendance
+        // and profile screens use) — it returns an `academicYears` array. The
+        // old /admin/academics/:id route does not exist and was 404-ing in the
+        // console. On any failure the list stays empty and the filter simply
+        // doesn't render — nothing breaks.
+        const res = await fetch(`${API_BASE_URL}/admin/data/${user.institutionId}`);
+        const d = await res.json();
+        if (alive && Array.isArray(d?.academicYears)) setAcademicYears(d.academicYears);
       } catch (e) {
         if (alive) setAcademicYears([]);
       }
