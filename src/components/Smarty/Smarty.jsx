@@ -650,7 +650,12 @@ export default function Smarty({ onNavigate }) {
 
   // open-ended fallback → the school's own AI provider (only if a key is on).
   // Returns to the plain "still learning" message when AI is off/unconfigured.
-  const askAI = async (q) => {
+  // fromModule=true ONLY when the question came from a MODULE BUTTON tap (a
+  // drill-down chip or a module question). Typed questions call askAI() without
+  // it, so the backend never gives them a module/app answer — even if the text
+  // contains a module keyword (e.g. a maths problem mentioning a "library fee").
+  // Those go straight to the textbook search / general AI.
+  const askAI = async (q, fromModule = false) => {
     // PHASE 1 — "Thinking…": held (no auto-reset) while Smarty searches the
     // books/library and, if needed, the AI. Stays until the answer is ready,
     // however long that takes.
@@ -660,7 +665,7 @@ export default function Smarty({ onNavigate }) {
     try {
       const res = await fetch(`${API_BASE_URL}/smarty/ask`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: q, userId: user?.id })
+        body: JSON.stringify({ question: q, userId: user?.id, fromModule })
       });
       d = res.ok ? await res.json() : null;
     } catch (_) {}
@@ -801,6 +806,30 @@ export default function Smarty({ onNavigate }) {
   };
 
   const onSend = (e) => { e.preventDefault(); submitText(input); };
+
+  // ---- composer is a textarea so pasted / multi-line text keeps its shape ----
+  const taRef = useRef(null);
+  // Grow with the text, up to a cap (then it scrolls). Runs on every change.
+  const autoGrow = (el) => { if (!el) return; el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 120) + 'px'; };
+  useEffect(() => { autoGrow(taRef.current); }, [input]);
+  // Enter sends; Shift+Enter makes a new line (so structured questions are easy).
+  const onComposerKey = (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submitText(input); } };
+  // Clean whatever is pasted in: HTML → readable text, LaTeX maths → Unicode,
+  // whitespace tidied, but the line / bullet structure kept. Inserted at caret.
+  const onComposerPaste = (e) => {
+    const cd = e.clipboardData; if (!cd) return;
+    const html = cd.getData('text/html');
+    const raw = html ? htmlToClean(html) : cd.getData('text/plain');
+    const clean = tidyPaste(raw);
+    if (!clean) return;
+    e.preventDefault();
+    const el = e.target;
+    const start = (el.selectionStart != null) ? el.selectionStart : input.length;
+    const end = (el.selectionEnd != null) ? el.selectionEnd : input.length;
+    const next = input.slice(0, start) + clean + input.slice(end);
+    setInput(next);
+    requestAnimationFrame(() => { try { el.selectionStart = el.selectionEnd = start + clean.length; autoGrow(el); } catch (_) {} });
+  };
 
   const markRead = useCallback(async () => {
     if (!unread) return;
@@ -960,7 +989,7 @@ export default function Smarty({ onNavigate }) {
                 <div className="smy-picker">
                   {chips.map(c => (
                     <button key={c.id} className="smy-chip" style={{ '--ct': `var(${toneVar[c.tone] || '--brand'})` }}
-                      onClick={() => { if (c.nav) { pushMe(c.label); navMenu(c.nav); } else if (c.send) { pushMe(c.label); askAI(c.send); } else if (c.ref) { pushMe(c.label); respond(c.ref); } else { pushMe(c.label); respond(c.id); } }}>
+                      onClick={() => { if (c.nav) { pushMe(c.label); navMenu(c.nav); } else if (c.send) { pushMe(c.label); askAI(c.send, true); } else if (c.ref) { pushMe(c.label); respond(c.ref); } else { pushMe(c.label); respond(c.id); } }}>
                       <span className="smy-ic" style={{ background: `var(${toneVar[c.tone] || '--brand'})` }}>{c.icon}</span>{c.label}
                     </button>
                   ))}
@@ -976,7 +1005,7 @@ export default function Smarty({ onNavigate }) {
                 <div className="smy-mod-qs">
                   {moduleQuestions(activeMod).map(e => (
                     <button key={e.id} className="smy-qbtn"
-                      onClick={() => { setChips([]); pushMe(e.q); if (e.send) { askAI(e.send); } else if (e.ref) { respond(e.ref); } else { respond(e.id); } }}>
+                      onClick={() => { setChips([]); pushMe(e.q); if (e.send) { askAI(e.send, true); } else if (e.ref) { respond(e.ref); } else { respond(e.id); } }}>
                       <span className="smy-qic">{e.icon || '💬'}</span><span className="smy-qtxt">{e.q}</span>
                     </button>
                   ))}
@@ -1009,7 +1038,10 @@ export default function Smarty({ onNavigate }) {
           </div>
 
           <form className="smy-composer" onSubmit={onSend}>
-            <input value={input} onChange={e => setInput(e.target.value)} placeholder={listening ? 'Listening… speak now' : 'Ask Smarty anything…'} aria-label="Ask Smarty" />
+            <textarea ref={taRef} rows={1} value={input}
+              onChange={e => setInput(e.target.value)}
+              onKeyDown={onComposerKey} onPaste={onComposerPaste}
+              placeholder={listening ? 'Listening… speak now' : 'Ask Smarty anything…'} aria-label="Ask Smarty" />
             {SR && (
               <div className="smy-langwrap">
                 <button type="button" className="smy-lang" onClick={() => setLangOpen(o => !o)}
@@ -1053,10 +1085,28 @@ export default function Smarty({ onNavigate }) {
 const MOODTEXT = { idle: 'Online · here to help', thinking: 'Thinking…', talking: 'Typing…', happy: '😊 Glad to help!' };
 
 function Message({ m, onNav }) {
+  const [copied, setCopied] = useState(false);
   if (m.who === 'me') return <div className="smy-msg smy-me"><div className="smy-bubble">{m.text}</div></div>;
   if (m.who === 'typing') return <div className="smy-msg smy-bot"><Mini /><div className="smy-bubble smy-plain smy-typing"><span /><span /><span /></div></div>;
   const a = m.answer || {};
   const tone = toneVar[a.tone] || '--brand';
+  // Copy the WHOLE answer as clean, structured plain text — headings, bold
+  // labels, bullet/number lists, the info card, the feed items and the extra
+  // line, with maths/chemistry turned into readable Unicode (CO₂, →, x², …).
+  const handleCopy = async () => {
+    const txt = answerToPlain(a);
+    if (!txt) return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) await navigator.clipboard.writeText(txt);
+      else {
+        const ta = document.createElement('textarea');
+        ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta); ta.focus(); ta.select();
+        document.execCommand('copy'); document.body.removeChild(ta);
+      }
+      setCopied(true); setTimeout(() => setCopied(false), 1600);
+    } catch (_) {}
+  };
   return (
     <div className="smy-msg smy-bot">
       <Mini />
@@ -1073,9 +1123,80 @@ function Message({ m, onNav }) {
             <div className="smy-ttl">{it.ttl}{it.isNew && <span className="smy-tag">New</span>}</div><div className="smy-bd">{it.bd}</div>
           </div>))}</div>}
         {a.link && <><br /><button className="smy-act" onClick={() => onNav(a.link)}>{a.linkLabel || 'Open'} <span className="smy-arw">▸</span></button></>}
+        {/* Copy — on EVERY answer. Copies the structured plain text above. */}
+        <div className="smy-copyrow">
+          <button className={`smy-copy ${copied ? 'done' : ''}`} onClick={handleCopy} title="Copy answer" aria-label="Copy answer">
+            {copied
+              ? <><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg> Copied</>
+              : <><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg> Copy</>}
+          </button>
+        </div>
       </div>
     </div>
   );
+}
+
+// ---- Plain-text serialisers for Copy + Paste ----------------------------
+// mdToPlain: one markdown+LaTeX fragment -> clean readable text. Keeps the
+// structure (headings as lines, bullets as "• "), drops the markdown markers
+// (**, _, `, ~~), turns links into "text (url)", and converts maths to Unicode
+// via smyMath so a formula copies cleanly instead of as raw LaTeX.
+function mdToPlain(s) {
+  let t = smyMath(String(s || ''));
+  // common LaTeX structures smyMath doesn't cover, made readable
+  t = t.replace(/\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, '($1)/($2)')
+       .replace(/\\sqrt\s*\{([^{}]*)\}/g, '√($1)')
+       .replace(/\\(?:left|right)\b/g, '');
+  // strip math delimiters, keeping the inner text
+  t = t.replace(/\$\$([\s\S]+?)\$\$/g, '$1').replace(/\\\[([\s\S]+?)\\\]/g, '$1')
+       .replace(/\\\(([\s\S]+?)\\\)/g, '$1').replace(/\$([^$\n]+?)\$/g, '$1');
+  // inline markdown -> plain
+  t = t.replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+       .replace(/\[([^\]]+)\]\(([^)\s]+)[^)]*\)/g, '$1 ($2)')
+       .replace(/\*\*([^*]+?)\*\*/g, '$1').replace(/__([^_]+?)__/g, '$1')
+       .replace(/(^|[^*])\*([^*\n]+?)\*(?!\*)/g, '$1$2')
+       .replace(/`([^`]+?)`/g, '$1').replace(/~~([^~]+?)~~/g, '$1');
+  // block markers -> plain structure
+  t = t.replace(/^\s{0,3}#{1,6}\s+/gm, '')        // headings
+       .replace(/^\s*>\s?/gm, '')                 // quotes
+       .replace(/^\s*[-*+]\s+/gm, '• ')           // bullets
+       .replace(/^\s*(\d+)[.)]\s+/gm, '$1. ');    // numbered
+  return t;
+}
+// Rebuild the full answer object as clean structured text for the clipboard.
+function answerToPlain(a) {
+  if (!a) return '';
+  const out = [];
+  if (a.text) out.push(mdToPlain(a.text));
+  if (a.card) out.push([a.card.em, a.card.t].filter(Boolean).join(' ') + (a.card.s ? ' — ' + a.card.s : ''));
+  if (Array.isArray(a.steps)) a.steps.forEach((s, i) => out.push(`${i + 1}. ${mdToPlain(s)}`));
+  if (Array.isArray(a.items)) a.items.forEach(it => out.push('• ' + [it.ttl, it.bd].filter(Boolean).join(' — ')));
+  if (a.extra) out.push(mdToPlain(a.extra));
+  if (Array.isArray(a.digest)) a.digest.forEach(d => out.push([d.icon, d.label].filter(Boolean).join(' ')));
+  return out.map(x => String(x || '').replace(/[ \t]+\n/g, '\n').trim()).filter(Boolean).join('\n\n').trim();
+}
+// Clean text pasted INTO the composer: HTML -> readable text, LaTeX -> Unicode,
+// whitespace tidied, but line/bullet structure kept.
+function htmlToClean(html) {
+  try {
+    const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+    doc.querySelectorAll('li').forEach(li => { li.insertBefore(doc.createTextNode('• '), li.firstChild); });
+    doc.querySelectorAll('br').forEach(br => br.replaceWith('\n'));
+    doc.querySelectorAll('p,div,li,tr,h1,h2,h3,h4,h5,h6,blockquote').forEach(el => el.appendChild(doc.createTextNode('\n')));
+    return (doc.body && doc.body.textContent) || '';
+  } catch (_) { return String(html || '').replace(/<[^>]+>/g, ' '); }
+}
+function tidyPaste(s) {
+  let t = String(s || '').replace(/\r\n?/g, '\n');
+  t = smyMath(t);
+  t = t.replace(/\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, '($1)/($2)').replace(/\\sqrt\s*\{([^{}]*)\}/g, '√($1)');
+  t = t.replace(/\$\$([\s\S]+?)\$\$/g, '$1').replace(/\\\[([\s\S]+?)\\\]/g, '$1')
+       .replace(/\\\(([\s\S]+?)\\\)/g, '$1').replace(/\$([^$\n]+?)\$/g, '$1');
+  t = t.replace(/[ \t ]+/g, ' ')   // collapse spaces (incl. non-breaking)
+       .replace(/ *\n */g, '\n')        // trim around line breaks
+       .replace(/\n{3,}/g, '\n\n')      // at most one blank line
+       .replace(/^\s+|\s+$/g, '');      // trim ends
+  return t;
 }
 const Mini = () => <span className="smy-mini"><img src={smartyPic} alt="Smarty" /></span>;
 // Math + chemistry rendering.
@@ -1385,9 +1506,11 @@ const CSS = `
 .smy-qbtn:hover{border-color:color-mix(in srgb,var(--brand) 38%,var(--line));background:color-mix(in srgb,var(--brand) 6%,var(--panel));transform:translateX(2px)}
 .smy-qic{flex:0 0 auto;width:20px;height:20px;border-radius:6px;display:grid;place-items:center;font-size:11px;background:color-mix(in srgb,var(--brand) 12%,var(--panel))}
 .smy-qtxt{flex:1;min-width:0}
-.smy-composer{flex:0 0 auto;padding:7px 12px;background:var(--panel);border-top:1px solid var(--line);display:flex;gap:8px;align-items:center}
-.smy-composer input{flex:1;min-width:0;border:1.5px solid var(--line);background:var(--app);color:var(--ink);border-radius:10px;padding:8px 14px;font-weight:700;font-size:13px;outline:none}
-.smy-composer input:focus{border-color:var(--brand)}
+.smy-composer{flex:0 0 auto;padding:7px 12px;background:var(--panel);border-top:1px solid var(--line);display:flex;gap:8px;align-items:flex-end}
+/* textarea so multi-line / pasted structured questions keep their shape; grows
+   up to a cap then scrolls (height is set from JS) */
+.smy-composer textarea{flex:1;min-width:0;border:1.5px solid var(--line);background:var(--app);color:var(--ink);border-radius:10px;padding:9px 14px;font-family:var(--fb);font-weight:700;font-size:13px;line-height:1.4;outline:none;resize:none;min-height:38px;max-height:120px;overflow-y:auto;white-space:pre-wrap;word-break:break-word}
+.smy-composer textarea:focus{border-color:var(--brand)}
 .smy-send{border:none;cursor:pointer;width:38px;height:38px;border-radius:11px;flex:0 0 auto;background:linear-gradient(135deg,var(--ga),var(--gb));color:#fff;display:grid;place-items:center}
 .smy-send svg{width:20px;height:20px}
 .smy-foot{font-size:9.5px;color:var(--muted);text-align:center;font-weight:700;padding:0 14px 10px;background:var(--panel)}
@@ -1424,6 +1547,12 @@ const CSS = `
 .smy-dpill{font-size:10.5px;font-weight:800;color:var(--ink);background:color-mix(in srgb,var(--ct,var(--brand)) 14%,var(--panel));border:1px solid color-mix(in srgb,var(--ct,var(--brand)) 36%,transparent);padding:4px 9px;border-radius:7px;display:inline-flex;align-items:center;gap:5px}
 .smy-aibadge{display:inline-block;margin-left:6px;font-family:var(--fh);font-size:9px;font-weight:700;color:#fff;background:linear-gradient(135deg,var(--ga),var(--gb));padding:1px 7px;border-radius:999px;vertical-align:middle;letter-spacing:.3px}
 .smy-smbadge{display:inline-block;margin-left:6px;font-family:var(--fh);font-size:9px;font-weight:700;color:#fff;background:linear-gradient(135deg,var(--brand),var(--violet));padding:1px 7px;border-radius:999px;vertical-align:middle;letter-spacing:.3px}
+/* per-answer Copy button */
+.smy-copyrow{display:flex;justify-content:flex-end;margin-top:9px}
+.smy-copy{display:inline-flex;align-items:center;gap:4px;border:1px solid color-mix(in srgb,var(--tone,var(--brand)) 26%,var(--line));background:var(--panel);color:var(--muted);cursor:pointer;font-family:var(--fh);font-weight:700;font-size:10px;padding:3px 9px;border-radius:7px;transition:color .12s,border-color .12s,background .12s}
+.smy-copy:hover{color:var(--ga);border-color:color-mix(in srgb,var(--ga) 40%,var(--line));background:color-mix(in srgb,var(--ga) 6%,var(--panel))}
+.smy-copy.done{color:var(--emerald);border-color:color-mix(in srgb,var(--emerald) 45%,var(--line))}
+.smy-copy svg{width:12px;height:12px}
 .smy-confetti{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:60}
 .smy-confetti span{position:absolute;top:-24px;animation:smyFall 1.6s ease-in forwards}
 @keyframes smyFall{0%{transform:translateY(0) rotate(0);opacity:1}100%{transform:translateY(680px) rotate(360deg);opacity:0}}

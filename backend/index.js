@@ -18357,8 +18357,16 @@ app.post('/api/smarty/ask', async (req, res) => {
     // straight from the DB: always fresh, role-scoped, no AI, NOT cached (counts
     // change). Returns null for anything that isn't a live question, so the book
     // search + AI still handle everything else.
+    //
+    // IMPORTANT: module/app answers are resolved ONLY when the request came from
+    // a MODULE BUTTON (fromModule === true). A question the user TYPED into the
+    // chat is never treated as a module query — even if it contains a module
+    // keyword like "fee" or "library" (e.g. a maths word problem about a library
+    // fee). Typed questions fall straight through to the textbook search and the
+    // general AI, exactly as intended: modules = taps, typing = textbook/general.
+    const fromModule = !!(req.body && req.body.fromModule);
     try {
-      if (typeof _smartyLiveAnswer === 'function') {
+      if (fromModule && typeof _smartyLiveAnswer === 'function') {
         const live = await _smartyLiveAnswer(institutionId, question, asker);
         if (live && live.answer) return res.json({ ok: true, answer: live.answer, source: 'smarty', live: true, options: Array.isArray(live.options) && live.options.length ? live.options : undefined });
       }
