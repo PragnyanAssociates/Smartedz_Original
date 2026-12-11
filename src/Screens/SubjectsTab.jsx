@@ -279,7 +279,7 @@ export default function SubjectsTab({ data, fetchData, user }) {
                 />
               </div>
 
-              {/* Scope: where does this subject apply? */}
+              {/* Scope: where does this this subject apply? */}
               <div>
                 <span className="text-xs font-medium text-zinc-600 mb-2 block">Show this subject in</span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
