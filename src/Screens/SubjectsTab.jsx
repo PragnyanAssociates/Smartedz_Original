@@ -11,7 +11,15 @@ import { API_BASE_URL } from '../apiConfig';
 //  BOTH, so nothing you already set up disappears — edit to change scope.
 // =====================================================================
 
+// Session cache of the subject-class scope, keyed by institution id. It lives
+// OUTSIDE the component so it survives tab switches (which unmount/remount this
+// component). The first visit fills it; every later visit reads it instantly,
+// so the Subjects tab opens already-correct with no loading flash or layout
+// shift. A background refresh still runs to pick up any changes.
+const SCOPE_CACHE = {};
+
 export default function SubjectsTab({ data, fetchData, user }) {
+  const instId = user?.institutionId;
   const [showModal, setShowModal] = useState(false);
   const [editing, setEditing]     = useState(null);
   const [name, setName]           = useState('');
@@ -20,22 +28,22 @@ export default function SubjectsTab({ data, fetchData, user }) {
   const [inReport, setInReport]       = useState(true);
   const [saving, setSaving]       = useState(false);
 
-  // Per subject-class scope, fetched from the backend:
-  //   scope[subjectId] = [{ class_id, in_timetable, in_report }]
-  const [scope, setScope] = useState({});
-  // Whether the scope has loaded yet. An empty `scope` is ambiguous — it can
-  // mean "not fetched yet" OR "this subject has no class links (applies to
-  // all)". Until the fetch finishes we must NOT render the Used-In badges,
-  // else every subject briefly flashes BOTH Timetable and Report Card and then
-  // corrects — that's the glitch on entering the Subjects tab.
-  const [scopeReady, setScopeReady] = useState(false);
+  // Per subject-class scope: scope[subjectId] = [{ class_id, in_timetable,
+  // in_report }]. Seeded from the session cache, so a return visit renders the
+  // final state on the FIRST paint (no flash, no layout shift). An empty scope
+  // is ambiguous ("not loaded" vs "no links → applies to all"), so scopeReady
+  // tells the table whether it may render the Used-In badges yet.
+  const [scope, setScope] = useState(() => SCOPE_CACHE[instId] || {});
+  const [scopeReady, setScopeReady] = useState(() => !!SCOPE_CACHE[instId]);
 
   const subjectClasses = data.subjectClasses || {};
 
+  // Keyed on instId (a primitive) rather than the whole `user` object, so a new
+  // user reference on a parent re-render can't retrigger the fetch and flicker.
   const fetchScope = useCallback(async () => {
-    if (!user?.institutionId) return;
+    if (!instId) return;
     try {
-      const res = await fetch(`${API_BASE_URL}/admin/subject-classes/${user.institutionId}`);
+      const res = await fetch(`${API_BASE_URL}/admin/subject-classes/${instId}`);
       const rows = await res.json();
       const map = {};
       (Array.isArray(rows) ? rows : []).forEach(r => {
@@ -45,10 +53,11 @@ export default function SubjectsTab({ data, fetchData, user }) {
           in_report: Number(r.in_report)
         });
       });
+      SCOPE_CACHE[instId] = map;   // remember for the next visit
       setScope(map);
     } catch (e) { console.error(e); }
     finally { setScopeReady(true); }
-  }, [user]);
+  }, [instId]);
 
   useEffect(() => { fetchScope(); }, [fetchScope]);
 
@@ -175,6 +184,13 @@ export default function SubjectsTab({ data, fetchData, user }) {
           <BookOpen className="mx-auto text-zinc-300 mb-3 size-8" />
           <p className="text-xs text-zinc-500 italic">No subjects yet. Add one to begin.</p>
         </div>
+      ) : !scopeReady ? (
+        /* Scope still loading (first visit only — later visits read the cache
+           and skip this). One clean spinner, so the table never renders in a
+           half-ready state that then shifts/adjusts. */
+        <div className="bg-white p-12 rounded-lg ring-1 ring-black/5 flex items-center justify-center">
+          <Loader2 className="animate-spin size-7 text-primary" />
+        </div>
       ) : (
         <div className="ring-1 ring-black/5 rounded-lg bg-white overflow-x-auto custom-scrollbar">
           <table className="w-full text-left border-collapse min-w-[720px]">
@@ -194,24 +210,18 @@ export default function SubjectsTab({ data, fetchData, user }) {
                   <tr key={s.id} className="hover:bg-zinc-50/60 transition-colors group">
                     <td className="px-5 py-4 text-sm font-medium text-zinc-900 whitespace-nowrap">{s.name}</td>
                     <td className="px-5 py-4">
-                      {!scopeReady ? (
-                        // scope not loaded yet — quiet placeholder instead of
-                        // guessing both badges (which caused the flicker)
-                        <span className="inline-block h-4 w-28 rounded bg-zinc-100 animate-pulse" />
-                      ) : (
-                        <div className="flex flex-wrap gap-1.5">
-                          {sc.timetable && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-indigo-50 text-indigo-600 ring-1 ring-indigo-500/20 whitespace-nowrap">
-                              <CalendarDays className="size-3" /> Timetable
-                            </span>
-                          )}
-                          {sc.report && (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-600 ring-1 ring-emerald-500/20 whitespace-nowrap">
-                              <FileText className="size-3" /> Report Card
-                            </span>
-                          )}
-                        </div>
-                      )}
+                      <div className="flex flex-wrap gap-1.5">
+                        {sc.timetable && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-indigo-50 text-indigo-600 ring-1 ring-indigo-500/20 whitespace-nowrap">
+                            <CalendarDays className="size-3" /> Timetable
+                          </span>
+                        )}
+                        {sc.report && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-600 ring-1 ring-emerald-500/20 whitespace-nowrap">
+                            <FileText className="size-3" /> Report Card
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-5 py-4">
                       {names === null ? (
