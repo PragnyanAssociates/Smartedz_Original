@@ -23,6 +23,12 @@ export default function SubjectsTab({ data, fetchData, user }) {
   // Per subject-class scope, fetched from the backend:
   //   scope[subjectId] = [{ class_id, in_timetable, in_report }]
   const [scope, setScope] = useState({});
+  // Whether the scope has loaded yet. Needed because an empty `scope` is
+  // ambiguous: it can mean "not fetched yet" OR "this subject has no class
+  // links (so it applies to all)". Until the fetch finishes we must NOT render
+  // the Used-In badges, otherwise every subject briefly flashes BOTH Timetable
+  // and Report Card and then corrects itself — the glitch on entering the tab.
+  const [scopeReady, setScopeReady] = useState(false);
 
   const subjectClasses = data.subjectClasses || {};
 
@@ -41,6 +47,7 @@ export default function SubjectsTab({ data, fetchData, user }) {
       });
       setScope(map);
     } catch (e) { console.error(e); }
+    finally { setScopeReady(true); }
   }, [user]);
 
   useEffect(() => { fetchScope(); }, [fetchScope]);
@@ -187,18 +194,24 @@ export default function SubjectsTab({ data, fetchData, user }) {
                   <tr key={s.id} className="hover:bg-zinc-50/60 transition-colors group">
                     <td className="px-5 py-4 text-sm font-medium text-zinc-900 whitespace-nowrap">{s.name}</td>
                     <td className="px-5 py-4">
-                      <div className="flex flex-wrap gap-1.5">
-                        {sc.timetable && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-indigo-50 text-indigo-600 ring-1 ring-indigo-500/20 whitespace-nowrap">
-                            <CalendarDays className="size-3" /> Timetable
-                          </span>
-                        )}
-                        {sc.report && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-600 ring-1 ring-emerald-500/20 whitespace-nowrap">
-                            <FileText className="size-3" /> Report Card
-                          </span>
-                        )}
-                      </div>
+                      {!scopeReady ? (
+                        // scope not loaded yet — show a quiet placeholder instead
+                        // of guessing both badges (which caused the flicker)
+                        <span className="inline-block h-4 w-28 rounded bg-zinc-100 animate-pulse" />
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {sc.timetable && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-indigo-50 text-indigo-600 ring-1 ring-indigo-500/20 whitespace-nowrap">
+                              <CalendarDays className="size-3" /> Timetable
+                            </span>
+                          )}
+                          {sc.report && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-medium bg-emerald-50 text-emerald-600 ring-1 ring-emerald-500/20 whitespace-nowrap">
+                              <FileText className="size-3" /> Report Card
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="px-5 py-4">
                       {names === null ? (
