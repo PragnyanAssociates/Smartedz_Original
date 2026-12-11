@@ -23,11 +23,11 @@ export default function SubjectsTab({ data, fetchData, user }) {
   // Per subject-class scope, fetched from the backend:
   //   scope[subjectId] = [{ class_id, in_timetable, in_report }]
   const [scope, setScope] = useState({});
-  // Whether the scope has loaded yet. Needed because an empty `scope` is
-  // ambiguous: it can mean "not fetched yet" OR "this subject has no class
-  // links (so it applies to all)". Until the fetch finishes we must NOT render
-  // the Used-In badges, otherwise every subject briefly flashes BOTH Timetable
-  // and Report Card and then corrects itself — the glitch on entering the tab.
+  // Whether the scope has loaded yet. An empty `scope` is ambiguous — it can
+  // mean "not fetched yet" OR "this subject has no class links (applies to
+  // all)". Until the fetch finishes we must NOT render the Used-In badges,
+  // else every subject briefly flashes BOTH Timetable and Report Card and then
+  // corrects — that's the glitch on entering the Subjects tab.
   const [scopeReady, setScopeReady] = useState(false);
 
   const subjectClasses = data.subjectClasses || {};
@@ -195,8 +195,8 @@ export default function SubjectsTab({ data, fetchData, user }) {
                     <td className="px-5 py-4 text-sm font-medium text-zinc-900 whitespace-nowrap">{s.name}</td>
                     <td className="px-5 py-4">
                       {!scopeReady ? (
-                        // scope not loaded yet — show a quiet placeholder instead
-                        // of guessing both badges (which caused the flicker)
+                        // scope not loaded yet — quiet placeholder instead of
+                        // guessing both badges (which caused the flicker)
                         <span className="inline-block h-4 w-28 rounded bg-zinc-100 animate-pulse" />
                       ) : (
                         <div className="flex flex-wrap gap-1.5">
@@ -279,7 +279,7 @@ export default function SubjectsTab({ data, fetchData, user }) {
                 />
               </div>
 
-              {/* Scope: where does this this subject apply? */}
+              {/* Scope: where does this subject apply? */}
               <div>
                 <span className="text-xs font-medium text-zinc-600 mb-2 block">Show this subject in</span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
