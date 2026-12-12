@@ -20,14 +20,27 @@ const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
 // How-to-use content — same shape/style as the Transport module guide.
 const GUIDE_STEPS = [
-  ['1 \u00b7 Move around the year', 'Use the arrows either side of the month name to step backward or forward. Today is always marked with a filled circle, and the sidebar lists every event of the month you are looking at.'],
-  ['2 \u00b7 Add an event', 'Click any day cell on the grid \u2014 the New Event form opens with that date already filled in. Give it a title, pick a type, and optionally add a time (e.g. 10:00 AM) and a description. Save with Create Event.'],
-  ['3 \u00b7 Pick the right type', 'Meeting, Event, Festival, Holiday, Exam or Other. The type decides the colour of the chip on the grid and the stripe in the sidebar \u2014 see the Color Legend card. Use Holiday for no-school days so everyone spots them at a glance.'],
-  ['4 \u00b7 Edit or remove', 'Hover an event in the Events list and use Edit to change any field, or Delete to remove it. Deleting also clears the notification that went out for it.'],
-  ['5 \u00b7 Who gets told', 'Creating or updating an event pushes a notification to every active user of the school \u2014 students, teachers and staff. Tapping it in Notifications brings them straight back here.'],
-  ['6 \u00b7 Records', 'Each event stores who created it and who last edited it, with IST timestamps. That line shows under the event in the sidebar, so you always know the source.'],
+  ['1 · Move around the year', 'Use the arrows either side of the month name to step backward or forward. Today is always marked with a filled circle, and the sidebar lists every event of the month you are looking at.'],
+  ['2 · Add an event', 'Click any day cell on the grid — the New Event form opens with that date already filled in. Give it a title, pick a type, and optionally add a time (e.g. 10:00 AM) and a description. Save with Create Event.'],
+  ['3 · Pick the right type', 'Meeting, Event, Festival, Holiday, Exam or Other. The type decides the colour of the chip on the grid and the stripe in the sidebar — see the Color Legend card. Use Holiday for no-school days so everyone spots them at a glance.'],
+  ['4 · Edit or remove', 'Hover an event in the Events list and use Edit to change any field, or Delete to remove it. Deleting also clears the notification that went out for it.'],
+  ['5 · Who gets told', 'Creating or updating an event pushes a notification to every active user of the school — students, teachers and staff. Tapping it in Notifications brings them straight back here.'],
+  ['6 · Records', 'Each event stores who created it and who last edited it, with IST timestamps. That line shows under the event in the sidebar, so you always know the source.'],
 ];
 const GUIDE_NOTE = 'Permissions: give a role Read to let them look, Read + Edit to let them add and change events, and Read + Edit + Delete for the full console like a Super Admin. Hide removes Academic Calendar from their sidebar entirely.';
+
+// How many events to show inside a single day cell before collapsing to "+N more".
+const MAX_CELL_EVENTS = 3;
+
+// Turn an event hex colour into a light background wash for the day cell.
+const hexToRgba = (hex, a) => {
+  const h = String(hex || '').replace('#', '');
+  if (h.length < 6) return `rgba(0,0,0,${a})`;
+  const r = parseInt(h.substring(0, 2), 16);
+  const g = parseInt(h.substring(2, 4), 16);
+  const b = parseInt(h.substring(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${a})`;
+};
 
 export default function AcademicCalendar() {
   const { user } = useAuth();
@@ -76,6 +89,9 @@ export default function AcademicCalendar() {
     const firstDay = new Date(year, month, 1).getDay();
     return [...Array(firstDay).fill(null), ...Array.from({ length: daysInMonth }, (_, i) => i + 1)];
   }, [month, year]);
+
+  // Number of week-rows this month needs (4, 5 or 6) — drives the dynamic grid height.
+  const weeks = Math.ceil(calendarGrid.length / 7);
 
   const changeMonth = (offset) => {
     setCurrentDate(new Date(year, month + offset, 1));
@@ -144,10 +160,10 @@ export default function AcademicCalendar() {
   }
 
   return (
-    <div className="w-full py-6 lg:py-8 px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 space-y-6 animate-in fade-in duration-500">
+    <div className="w-full flex flex-col px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 py-4 lg:py-5 lg:h-[calc(100dvh-4.5rem)] lg:min-h-[600px] lg:overflow-hidden animate-in fade-in duration-500">
 
       {/* Header */}
-      <header className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-6">
+      <header className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4 shrink-0">
         <div className="flex flex-col">
           <h1 className="text-xl font-semibold text-zinc-900 tracking-tight">Academic Calendar</h1>
           <p className="text-sm text-zinc-500 mt-1 max-w-[56ch]">Manage school events, holidays, and important academic dates.</p>
@@ -161,18 +177,18 @@ export default function AcademicCalendar() {
         )}
       </header>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start lg:items-stretch flex-1 min-h-0">
 
         {/* SIDEBAR: Events List (Stacks below calendar on mobile) */}
-        <div className="lg:col-span-3 flex flex-col gap-6 order-2 lg:order-1">
+        <div className="lg:col-span-3 flex flex-col gap-5 order-2 lg:order-1 lg:h-full lg:min-h-0">
 
-          <div className="bg-white rounded-lg ring-1 ring-black/5 overflow-hidden flex flex-col">
-            <div className="px-5 py-4 border-b border-zinc-100 bg-zinc-50/50 flex items-center gap-2">
+          <div className="bg-white rounded-lg ring-1 ring-black/5 overflow-hidden flex flex-col lg:flex-1 lg:min-h-0">
+            <div className="px-5 py-4 border-b border-zinc-100 bg-zinc-50/50 flex items-center gap-2 shrink-0">
               <CalendarDays className="size-4 text-primary shrink-0" />
               <h2 className="text-sm font-semibold text-zinc-800">Events for {monthNames[month]}</h2>
             </div>
 
-            <div className="divide-y divide-zinc-100 max-h-[500px] overflow-y-auto custom-scrollbar">
+            <div className="divide-y divide-zinc-100 overflow-y-auto custom-scrollbar max-h-[360px] lg:max-h-none lg:flex-1 lg:min-h-0">
               {monthEvents.length > 0 ? monthEvents.map(e => {
                 const dt = parseDBDate(e.event_date);
                 const config = eventTypesConfig[e.type] || eventTypesConfig.Other;
@@ -196,20 +212,22 @@ export default function AcademicCalendar() {
                       )}
 
                       {(e.created_by_name || e.updated_by_name) && (
-                        <div className="mt-2 flex flex-col gap-0.5">
+                        <div className="mt-2 flex flex-col gap-1">
                           {e.created_by_name && (
-                            <span className="text-[10px] font-medium text-zinc-400 flex items-center gap-1 min-w-0">
-                              <User className="size-3 shrink-0" />
-                              <span className="truncate">
-                                Created by {e.created_by_name}{e.created_at_ist ? ` · ${e.created_at_ist}` : ''}
+                            <span className="text-[10px] font-medium text-zinc-400 flex items-start gap-1 min-w-0">
+                              <User className="size-3 shrink-0 mt-0.5" />
+                              <span className="min-w-0 break-words leading-snug">
+                                Created by {e.created_by_name}
+                                {e.created_at_ist && <span className="block text-zinc-400/90">{e.created_at_ist}</span>}
                               </span>
                             </span>
                           )}
                           {e.updated_by_name && (
-                            <span className="text-[10px] font-medium text-zinc-400 flex items-center gap-1 min-w-0">
-                              <Edit className="size-3 shrink-0" />
-                              <span className="truncate">
-                                Edited by {e.updated_by_name}{e.updated_at_ist ? ` · ${e.updated_at_ist}` : ''}
+                            <span className="text-[10px] font-medium text-zinc-400 flex items-start gap-1 min-w-0">
+                              <Edit className="size-3 shrink-0 mt-0.5" />
+                              <span className="min-w-0 break-words leading-snug">
+                                Edited by {e.updated_by_name}
+                                {e.updated_at_ist && <span className="block text-zinc-400/90">{e.updated_at_ist}</span>}
                               </span>
                             </span>
                           )}
@@ -235,7 +253,7 @@ export default function AcademicCalendar() {
             </div>
           </div>
 
-          <div className="bg-white rounded-lg ring-1 ring-black/5 p-5">
+          <div className="bg-white rounded-lg ring-1 ring-black/5 p-5 shrink-0">
             <h3 className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider mb-4">Color Legend</h3>
             <div className="grid grid-cols-2 gap-y-3 gap-x-2">
               {Object.entries(eventTypesConfig).map(([key, cfg]) => (
@@ -249,10 +267,10 @@ export default function AcademicCalendar() {
         </div>
 
         {/* MAIN: Calendar Grid (Stays on top on mobile) */}
-        <div className="lg:col-span-9 ring-1 ring-black/5 bg-white rounded-lg p-4 sm:p-6 lg:p-8 order-1 lg:order-2">
+        <div className="lg:col-span-9 ring-1 ring-black/5 bg-white rounded-lg p-4 sm:p-5 lg:p-6 order-1 lg:order-2 flex flex-col lg:h-full lg:min-h-0">
 
           {/* Calendar Controls */}
-          <div className="flex items-center justify-between mb-6">
+          <div className="flex items-center justify-between mb-4 shrink-0">
             <button onClick={() => changeMonth(-1)} className="p-1.5 sm:p-2 text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100 rounded-md transition-all">
               <ChevronLeft className="size-5 sm:size-6" />
             </button>
@@ -264,31 +282,40 @@ export default function AcademicCalendar() {
             </button>
           </div>
 
-          {/* Scrollable Calendar Wrapper */}
-          <div className="overflow-x-auto custom-scrollbar w-full rounded-lg ring-1 ring-zinc-200">
-            <div className="min-w-[700px] grid grid-cols-7 bg-zinc-50/50">
+          {/* Calendar body — fills remaining height, no scroll */}
+          <div className="flex-1 min-h-0 rounded-lg ring-1 ring-zinc-200 overflow-hidden">
+            <div
+              className="grid grid-cols-7 h-full bg-zinc-50/50"
+              style={{ gridTemplateRows: `auto repeat(${weeks}, minmax(0, 1fr))` }}>
 
               {/* Day Headers */}
               {dayNames.map(d => (
-                <div key={d} className="p-3 text-center text-[10px] font-semibold text-zinc-500 uppercase tracking-wider border-r border-b border-zinc-200 last:border-r-0">
+                <div key={d} className="p-2 text-center text-[10px] font-semibold text-zinc-500 uppercase tracking-wider border-r border-b border-zinc-200 last:border-r-0">
                   {d}
                 </div>
               ))}
 
               {/* Days Grid */}
               {calendarGrid.map((day, idx) => {
-                if (!day) return <div key={`empty-${idx}`} className="bg-zinc-50/30 border-r border-b border-zinc-100 h-24 sm:h-32 last:border-r-0" />;
+                if (!day) return <div key={`empty-${idx}`} className="bg-zinc-50/30 border-r border-b border-zinc-100 min-h-[72px] lg:min-h-0 last:border-r-0" />;
 
                 const dateStr = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
                 const dayEvents = events.filter(e => e.event_date.split('T')[0] === dateStr);
+                const shownEvents = dayEvents.slice(0, MAX_CELL_EVENTS);
+                const extraEvents = dayEvents.length - shownEvents.length;
                 const isToday = new Date().toDateString() === new Date(year, month, day).toDateString();
+                // Light wash of the (first) event's colour so the whole day reads at a glance.
+                const cellColor = dayEvents.length
+                  ? (eventTypesConfig[dayEvents[0].type] || eventTypesConfig.Other).color
+                  : null;
 
                 return (
                   <div key={idx}
                     onClick={() => openAdd(day)}
-                    className={`relative h-24 sm:h-32 border-r border-b border-zinc-100 p-1.5 sm:p-2 flex flex-col gap-1 overflow-hidden group transition-colors ${isAdmin ? 'cursor-pointer hover:bg-primary/5' : 'bg-white'}`}>
+                    style={cellColor ? { backgroundColor: hexToRgba(cellColor, 0.12) } : undefined}
+                    className={`relative min-h-[72px] lg:min-h-0 border-r border-b border-zinc-100 p-1.5 flex flex-col gap-1 overflow-hidden group transition-colors ${cellColor ? '' : (isAdmin ? 'cursor-pointer hover:bg-primary/5' : 'bg-white')} ${cellColor && isAdmin ? 'cursor-pointer' : ''}`}>
 
-                    <div className="flex justify-between items-start">
+                    <div className="flex justify-between items-start shrink-0">
                       <span className={`inline-flex items-center justify-center size-6 sm:size-7 text-[11px] sm:text-xs font-semibold rounded-full shrink-0 ${
                         isToday ? 'bg-primary text-white shadow-sm ring-1 ring-primary/20' : 'text-zinc-700'
                       }`}>
@@ -301,17 +328,20 @@ export default function AcademicCalendar() {
                       )}
                     </div>
 
-                    <div className="flex-1 overflow-y-auto custom-scrollbar flex flex-col gap-1 pr-0.5">
-                      {dayEvents.map(e => (
+                    <div className="flex-1 min-h-0 flex flex-col gap-0.5 overflow-hidden pr-0.5">
+                      {shownEvents.map(e => (
                         <div
                           key={e.id}
                           title={e.description ? `${e.name} — ${e.description}` : e.name}
-                          className="px-1.5 py-0.5 rounded-[3px] text-[9px] sm:text-[10px] font-medium truncate text-white shadow-sm"
+                          className="px-1.5 py-0.5 rounded-[3px] text-[9px] sm:text-[10px] font-medium truncate text-white shadow-sm shrink-0"
                           style={{ backgroundColor: (eventTypesConfig[e.type] || eventTypesConfig.Other).color }}
                         >
                           {e.name}
                         </div>
                       ))}
+                      {extraEvents > 0 && (
+                        <div className="text-[9px] font-semibold text-zinc-400 px-1 shrink-0">+{extraEvents} more</div>
+                      )}
                     </div>
                   </div>
                 );

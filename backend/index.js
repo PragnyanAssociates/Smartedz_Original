@@ -12952,6 +12952,59 @@ app.delete('/api/notifications/:userId/clear', async (req, res) => {
 });
 
 
+// --- 25.7 Clear a user's OLD notifications (self only) ---------------
+//   Bulk counterpart to the per-row delete: removes everything older than
+//   `days` (default 30) for the token user. The UI only ever lets a user
+//   remove 30-day-old notifications, so nothing recent is lost.
+//   NOTE: the :userId/clear-old route must be registered BEFORE the
+//   generic /:id delete above would ever match it — Express matches in
+//   order, and '/:userId/clear-old' has a static suffix so it is safe.
+app.delete('/api/notifications/:userId/clear-old', async (req, res) => {
+    if (String(req.params.userId) !== String(req.auth.userId)) {
+        return res.status(403).json({ error: 'You can only clear your own notifications.' });
+    }
+    // 1..3650 days; default 30.
+    const days = Math.min(Math.max(parseInt(req.query.days, 10) || 30, 1), 3650);
+    // Compute the cutoff in UTC (server runs UTC) as 'YYYY-MM-DD HH:MM:SS'
+    // so we never depend on INTERVAL-placeholder binding in the driver.
+    const cutoff = new Date(Date.now() - days * 86400000).toISOString().slice(0, 19).replace('T', ' ');
+    try {
+        const [result] = await db.execute(
+            'DELETE FROM notifications WHERE recipient_id = ? AND created_at < ?',
+            [req.auth.userId, cutoff]
+        );
+        res.json({ success: true, deleted: result.affectedRows || 0 });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+
+// --- 25.8 (OPTIONAL) Automatic retention cleanup --------------------
+//   The hands-off alternative to manual deletes: on a daily timer, drop
+//   every notification older than RETENTION_DAYS across the platform, so
+//   the table never grows without bound and users never have to clear
+//   anything themselves. Disabled by default — flip ENABLE_NOTIF_CLEANUP
+//   to true (and keep only one app instance running it) to activate.
+const NOTIF_RETENTION_DAYS = 90;
+const ENABLE_NOTIF_CLEANUP = false;
+
+async function purgeOldNotifications(retentionDays = NOTIF_RETENTION_DAYS) {
+    const cutoff = new Date(Date.now() - retentionDays * 86400000)
+        .toISOString().slice(0, 19).replace('T', ' ');
+    try {
+        const [r] = await db.execute('DELETE FROM notifications WHERE created_at < ?', [cutoff]);
+        if (r.affectedRows) {
+            console.log(`[NOTIF CLEANUP] removed ${r.affectedRows} notifications older than ${retentionDays} days`);
+        }
+    } catch (e) { console.error('[NOTIF CLEANUP ERROR]', e.message); }
+}
+
+if (ENABLE_NOTIF_CLEANUP) {
+    // Run once at boot, then once every 24h.
+    purgeOldNotifications().catch(() => {});
+    setInterval(() => purgeOldNotifications().catch(() => {}), 24 * 60 * 60 * 1000);
+}
+
+
 
 // =====================================================================
 //  BACKEND — OVERVIEW CONFIG (per-role dashboard cards)  (TENANT-SCOPED)
