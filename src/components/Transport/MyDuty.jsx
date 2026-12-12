@@ -8,15 +8,27 @@ import { Thumb, Lightbox } from './ImageBits';
 import TripStatus, { tripState } from './TripStatus';
 
 // Turn-by-turn link through a set of points, in order.
+// We deliberately do NOT pin an origin: without it Google Maps starts from the
+// driver's CURRENT location, and `dir_action=navigate` opens straight into
+// turn-by-turn with the Start button (a pinned origin only previews the pins
+// and hides Start). Every stop except the last becomes an ordered waypoint.
 function gmapsDir(list) {
   const pts = list.filter(p => p.lat != null && p.lng != null);
   if (!pts.length) return null;
-  const origin = `${pts[0].lat},${pts[0].lng}`;
   const destination = `${pts[pts.length - 1].lat},${pts[pts.length - 1].lng}`;
-  const waypoints = pts.slice(1, -1).map(p => `${p.lat},${p.lng}`).join('|');
-  let url = `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${destination}&travelmode=driving`;
+  const waypoints = pts.slice(0, -1).map(p => `${p.lat},${p.lng}`).join('|');
+  let url = `https://www.google.com/maps/dir/?api=1&destination=${destination}&travelmode=driving&dir_action=navigate`;
   if (waypoints) url += `&waypoints=${encodeURIComponent(waypoints)}`;
   return url;
+}
+
+// SINGLE-destination navigation link. This is the only form that makes the
+// Google Maps app show the blue "Start" button — a multi-stop (waypoint) link
+// can only ever open "Preview". So the driver navigates stop-by-stop: each
+// stop's link starts turn-by-turn from their current location to that stop.
+function gmapsNavTo(p) {
+  if (!p || p.lat == null || p.lng == null) return null;
+  return `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}&travelmode=driving&dir_action=navigate`;
 }
 
 export default function MyDuty({ user }) {
@@ -112,8 +124,9 @@ export default function MyDuty({ user }) {
       { enableHighAccuracy: true, maximumAge: 2000, timeout: 12000 }
     );
 
-    const nav = stopTab === 'drop' ? (dropNav || pickupNav) : (pickupNav || dropNav);
-    if (nav) window.open(nav, '_blank');
+    // Stay in-app by default: the live map below tracks the trip. The driver
+    // can open Google Maps on demand via "Navigate this trip" / the Pickup &
+    // Drop links — we no longer force it open here.
   };
 
   const completeTrip = async () => {
@@ -192,7 +205,7 @@ export default function MyDuty({ user }) {
             <Info className="size-3.5 shrink-0 mt-px" />
             {running
               ? 'Keep this page open while driving so your location keeps updating. Tap Complete Trip when the run is finished.'
-              : `Pick the ${stopTab === 'drop' ? 'Drop' : 'Pickup'} tab below, then Start Trip - Google Maps opens for navigation and the bus goes live for students.`}
+              : `Pick the ${stopTab === 'drop' ? 'Drop' : 'Pickup'} tab below, then Start Trip to drive in-app with live tracking. Prefer Google Maps? Tap "Navigate this trip" above the stops.`}
           </p>
         </div>
       </div>
@@ -216,9 +229,15 @@ export default function MyDuty({ user }) {
                   </button>
                 ))}
               </div>
-              {(stopTab === 'pickup' ? pickupNav : dropNav) && (
-                <a href={stopTab === 'pickup' ? pickupNav : dropNav} target="_blank" rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline"><Navigation className="size-3.5" /> Navigate this trip</a>
+              {(stopTab === 'pickup' ? pickups : drops).length > 0 && (
+                <div className="flex items-center gap-3">
+                  <a href={gmapsNavTo((stopTab === 'pickup' ? pickups : drops)[0])} target="_blank" rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:underline"><Navigation className="size-3.5" /> Start in Maps</a>
+                  {(stopTab === 'pickup' ? pickupNav : dropNav) && (
+                    <a href={stopTab === 'pickup' ? pickupNav : dropNav} target="_blank" rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-zinc-500 hover:underline">Preview route</a>
+                  )}
+                </div>
               )}
             </div>
             <div className="p-4 space-y-2">
@@ -230,8 +249,8 @@ export default function MyDuty({ user }) {
                     {p.arrival_time && <p className="text-[11px] text-zinc-400">{p.arrival_time}</p>}
                   </div>
                   {p.lat != null && (
-                    <a href={`https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`} target="_blank" rel="noreferrer"
-                      className="text-[10px] text-primary hover:underline inline-flex items-center gap-1 shrink-0"><Navigation className="size-3" /> open</a>
+                    <a href={gmapsNavTo(p)} target="_blank" rel="noreferrer"
+                      className="text-[10px] text-primary hover:underline inline-flex items-center gap-1 shrink-0"><Navigation className="size-3" /> navigate</a>
                   )}
                 </div>
               )) : <p className="text-xs text-zinc-400 italic text-center py-8">No {stopTab} stops on this route.</p>}

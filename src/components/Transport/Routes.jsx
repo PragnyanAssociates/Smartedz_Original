@@ -323,12 +323,12 @@ function RouteEditor({ user, canEdit, editingId, onBack, onSaved }) {
                     <div className="flex items-center gap-2">
                       <span className={`size-6 shrink-0 rounded-full text-white text-[10px] font-semibold flex items-center justify-center ${pointTab === 'pickup' ? 'bg-primary' : 'bg-accent'}`}>{i + 1}</span>
                       <input value={p.title} onChange={e => updatePoint(i, 'title', e.target.value)} placeholder="Point title (e.g. Main Gate)" className="flex-1 h-8 px-2 text-sm outline-none bg-transparent border-b border-transparent focus:border-primary/40" />
-                      
+
                       {/* Semantic Status Pills */}
                       <span className={`inline-flex items-center shrink-0 text-[10px] leading-none font-semibold uppercase tracking-wider px-2 py-1 rounded-full ring-1 ring-inset ${isResolving ? 'text-blue-700 bg-blue-50 ring-blue-600/20' : pinned ? 'text-emerald-700 bg-emerald-50 ring-emerald-600/20' : 'text-zinc-700 bg-zinc-50 ring-zinc-600/20'}`}>
                         {isResolving ? 'resolving...' : pinned ? 'pinned' : 'not pinned'}
                       </span>
-                      
+
                       <button onClick={() => removePoint(i)} className="flex items-center justify-center size-7 shrink-0 rounded bg-white text-zinc-600 border border-zinc-200 hover:text-red-600 hover:bg-red-50 transition-colors shadow-sm ml-1">
                         <Trash2 className="size-3.5" />
                       </button>
@@ -384,13 +384,13 @@ function clean(p) {
 const inputCls = 'w-full rounded-md border border-zinc-200 bg-white px-3 h-9 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-shadow';
 
 // Form Fields updated strictly to use Micro-labels
-function Field({ label, children }) { 
+function Field({ label, children }) {
   return (
     <div className="flex flex-col">
       <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">{label}</label>
       {children}
     </div>
-  ); 
+  );
 }
 
 function Select({ value, onChange, options, icon: Icon, empty }) {
@@ -414,15 +414,26 @@ function Select({ value, onChange, options, icon: Icon, empty }) {
 // =================================================================
 //  Route view (read-only) - points left, road-routed map right
 // =================================================================
+// Build a Google Maps turn-by-turn link. No origin is pinned on purpose: that
+// makes Google Maps start from the viewer's CURRENT location, and
+// `dir_action=navigate` opens straight into navigation with the Start button
+// (a pinned origin only previews the pins and hides Start). Every stop except
+// the last becomes an ordered waypoint.
 function gmapsDir(list) {
   const pts = list.filter(p => p.lat != null && p.lng != null);
   if (!pts.length) return null;
-  const origin = `${pts[0].lat},${pts[0].lng}`;
   const destination = `${pts[pts.length - 1].lat},${pts[pts.length - 1].lng}`;
-  const waypoints = pts.slice(1, -1).map(p => `${p.lat},${p.lng}`).join('|');
-  let url = `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${destination}&travelmode=driving`;
+  const waypoints = pts.slice(0, -1).map(p => `${p.lat},${p.lng}`).join('|');
+  let url = `https://www.google.com/maps/dir/?api=1&destination=${destination}&travelmode=driving&dir_action=navigate`;
   if (waypoints) url += `&waypoints=${encodeURIComponent(waypoints)}`;
   return url;
+}
+
+// SINGLE-destination navigation link — the only form that makes the Google Maps
+// app show the "Start" button (multi-stop/waypoint links only open "Preview").
+function gmapsNavTo(p) {
+  if (!p || p.lat == null || p.lng == null) return null;
+  return `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lng}&travelmode=driving&dir_action=navigate`;
 }
 
 // Read-only for the school: watch any route, never drive it. Only the route's
@@ -467,8 +478,10 @@ function RouteView({ routeId, user, canEdit, onBack, onEdit }) {
   const pickups = pts.filter(p => p.point_type === 'pickup');
   const drops = pts.filter(p => p.point_type === 'drop');
   const mapPoints = pts.map(p => ({ point_type: p.point_type, title: p.title, lat: p.lat, lng: p.lng }));
-  const pickupNav = gmapsDir(pickups);
-  const dropNav = gmapsDir(drops);
+  // Start navigation to the FIRST stop of each leg (single destination → the
+  // Google Maps app shows "Start"). Stop-by-stop from there via the point links.
+  const pickupNav = pickups.length ? gmapsNavTo(pickups[0]) : null;
+  const dropNav = drops.length ? gmapsNavTo(drops[0]) : null;
 
   const PointList = ({ title, list, color }) => (
     <div>
@@ -480,7 +493,9 @@ function RouteView({ routeId, user, canEdit, onBack, onEdit }) {
               <span className="size-6 shrink-0 rounded-full text-white text-[10px] font-semibold flex items-center justify-center" style={{ backgroundColor: color }}>{i + 1}</span>
               <div className="min-w-0 flex-1">
                 <p className="text-sm text-zinc-900 truncate">{p.title}{p.arrival_time ? <span className="text-zinc-400"> - {p.arrival_time}</span> : ''}</p>
-                {p.location_link && <a href={p.location_link} target="_blank" rel="noreferrer" className="text-[11px] text-primary hover:underline inline-flex items-center gap-1 mt-0.5 truncate"><MapPin className="size-3 shrink-0" /> location</a>}
+                {(p.lat != null && p.lng != null)
+                  ? <a href={gmapsNavTo(p)} target="_blank" rel="noreferrer" className="text-[11px] text-primary hover:underline inline-flex items-center gap-1 mt-0.5 truncate"><MapPin className="size-3 shrink-0" /> navigate</a>
+                  : (p.location_link && <a href={p.location_link} target="_blank" rel="noreferrer" className="text-[11px] text-primary hover:underline inline-flex items-center gap-1 mt-0.5 truncate"><MapPin className="size-3 shrink-0" /> location</a>)}
               </div>
             </div>
           ))}
