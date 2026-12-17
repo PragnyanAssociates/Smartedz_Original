@@ -9444,8 +9444,8 @@ app.get('/api/admin/preadmissions/:instId', async (req, res) => {
             SELECT pa.*, ay.name AS academic_year_name,
                    cu.name AS created_by_name, vu.name AS verified_by_name, uu.name AS updated_by_name,
                    DATE_FORMAT(CONVERT_TZ(pa.submission_date, '+00:00', '+05:30'), '%d %b %Y, %h:%i %p') AS submission_date_ist,
-                   DATE_FORMAT(CONVERT_TZ(pa.verified_at,     '+00:00', '+05:30'), '%d %b %Y, %h:%i %p') AS verified_at_ist,
-                   DATE_FORMAT(CONVERT_TZ(pa.updated_at,      '+00:00', '+05:30'), '%d %b %Y, %h:%i %p') AS updated_at_ist
+                   DATE_FORMAT(pa.verified_at, '%d %b %Y, %h:%i %p') AS verified_at_ist,
+                   DATE_FORMAT(pa.updated_at,  '%d %b %Y, %h:%i %p') AS updated_at_ist
               FROM pre_admissions pa
               LEFT JOIN academic_years ay ON ay.id = pa.academic_year_id
               LEFT JOIN users cu ON cu.id = pa.created_by
@@ -9722,8 +9722,8 @@ app.get('/api/admin/admissions/:instId', async (req, res) => {
             SELECT pa.*, ay.name AS academic_year_name,
                    cu.name AS created_by_name, vu.name AS verified_by_name, uu.name AS updated_by_name,
                    DATE_FORMAT(CONVERT_TZ(pa.submission_date, '+00:00', '+05:30'), '%d %b %Y, %h:%i %p') AS submission_date_ist,
-                   DATE_FORMAT(CONVERT_TZ(pa.verified_at,     '+00:00', '+05:30'), '%d %b %Y, %h:%i %p') AS verified_at_ist,
-                   DATE_FORMAT(CONVERT_TZ(pa.updated_at,      '+00:00', '+05:30'), '%d %b %Y, %h:%i %p') AS updated_at_ist
+                   DATE_FORMAT(pa.verified_at, '%d %b %Y, %h:%i %p') AS verified_at_ist,
+                   DATE_FORMAT(pa.updated_at,  '%d %b %Y, %h:%i %p') AS updated_at_ist
               FROM pre_admissions pa
               LEFT JOIN academic_years ay ON ay.id = pa.academic_year_id
               LEFT JOIN users cu ON cu.id = pa.created_by
