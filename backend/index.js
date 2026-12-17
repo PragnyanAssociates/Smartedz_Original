@@ -10869,6 +10869,20 @@ app.post('/api/admin/syllabus/chapter/:id/keywords', async (req, res) => {
         res.json({ success: true, id: result.insertId });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
+// --- 22.16b Update a keyword (term + definition + example) -----------
+app.put('/api/admin/syllabus/keywords/:keywordId', async (req, res) => {
+    const { term, definition, example } = req.body;
+    if (!term || !term.trim()) return res.status(400).json({ error: 'term is required.' });
+    try {
+        const inst = await _sylInstByKeyword(req.params.keywordId);
+        if (inst === null) return res.status(404).json({ error: 'Keyword not found.' });
+        if (!sameTenant(req, inst)) return res.status(403).json({ error: 'This keyword belongs to another institution.' });
+        await db.execute(
+            'UPDATE syllabus_keywords SET term = ?, definition = ?, example = ? WHERE id = ?',
+            [term.trim(), definition || null, example || null, req.params.keywordId]);
+        res.json({ success: true });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
 // --- 22.17 Delete a keyword -----------------------------------------
 app.delete('/api/admin/syllabus/keywords/:keywordId', async (req, res) => {
     try {

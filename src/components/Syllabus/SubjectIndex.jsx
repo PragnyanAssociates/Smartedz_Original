@@ -476,6 +476,13 @@ function KeywordsPanel({ chapter, canEdit }) {
   const [newDef, setNewDef]     = useState('');
   const [newExample, setNewEx]  = useState('');
 
+  // --- inline edit of an existing keyword ---
+  const [editId, setEditId]         = useState(null);
+  const [editTerm, setEditTerm]     = useState('');
+  const [editDef, setEditDef]       = useState('');
+  const [editExample, setEditEx]    = useState('');
+  const [savingEdit, setSavingEdit] = useState(false);
+
   const chapterId = chapter?.id ?? null;
 
   const load = useCallback(async () => {
@@ -489,7 +496,7 @@ function KeywordsPanel({ chapter, canEdit }) {
     setLoading(false);
   }, [chapterId]);
 
-  useEffect(() => { load(); setAdding(false); setQuery(''); }, [load]);
+  useEffect(() => { load(); setAdding(false); setQuery(''); setEditId(null); }, [load]);
 
   const filtered = useMemo(() => {
     if (!query.trim()) return keywords;
@@ -516,6 +523,30 @@ function KeywordsPanel({ chapter, canEdit }) {
     } catch (e2) { alert(e2.message); }
   };
 
+  const openEdit = (k) => {
+    setAdding(false);
+    setEditId(k.id);
+    setEditTerm(k.term || '');
+    setEditDef(k.definition || '');
+    setEditEx(k.example || '');
+  };
+  const cancelEdit = () => { setEditId(null); setSavingEdit(false); };
+  const handleUpdate = async (e) => {
+    e.preventDefault();
+    if (!editTerm.trim() || !editDef.trim()) return;
+    setSavingEdit(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/admin/syllabus/keywords/${editId}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ term: editTerm.trim(), definition: editDef.trim(), example: editExample.trim() || null })
+      });
+      if (!res.ok) throw new Error('Could not update keyword');
+      cancelEdit();
+      load();
+    } catch (e2) { alert(e2.message); }
+    setSavingEdit(false);
+  };
+
   const handleDelete = async (id) => {
     try {
       const res = await fetch(`${API_BASE_URL}/admin/syllabus/keywords/${id}`, { method: 'DELETE' });
@@ -536,7 +567,7 @@ function KeywordsPanel({ chapter, canEdit }) {
             {keywords.length} items
           </span>
           {canEdit && chapter && (
-            <button onClick={() => { setAdding(a => !a); if (adding) resetForm(); }}
+            <button onClick={() => { setAdding(a => !a); if (adding) resetForm(); setEditId(null); }}
               className="size-7 bg-primary/10 text-primary hover:bg-primary/20 rounded-md flex items-center justify-center transition-colors">
               {adding ? <X className="size-3.5" /> : <Plus className="size-3.5" />}
             </button>
@@ -596,6 +627,42 @@ function KeywordsPanel({ chapter, canEdit }) {
                 {keywords.length === 0 ? 'No keywords yet.' : 'No matches found.'}
               </p>
             ) : filtered.map(k => (
+              editId === k.id ? (
+                /* inline edit form (replaces the card while editing) */
+                <form key={k.id} onSubmit={handleUpdate}
+                  className="bg-zinc-50 ring-1 ring-inset ring-primary/20 rounded-md p-3 space-y-2.5">
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider flex items-center gap-1">
+                      Keyword / Term <span className="text-red-500">*</span>
+                    </label>
+                    <input value={editTerm} onChange={e => setEditTerm(e.target.value)} required autoFocus
+                      className="h-8 w-full bg-white border border-zinc-200 rounded-md px-2.5 text-xs text-zinc-900 placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors" />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider flex items-center gap-1">
+                      Definition <span className="text-red-500">*</span>
+                    </label>
+                    <textarea value={editDef} onChange={e => setEditDef(e.target.value)} required rows={2}
+                      className="w-full bg-white border border-zinc-200 rounded-md px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors resize-y leading-relaxed" />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Example</label>
+                    <textarea value={editExample} onChange={e => setEditEx(e.target.value)} rows={2}
+                      className="w-full bg-white border border-zinc-200 rounded-md px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors resize-y leading-relaxed" />
+                  </div>
+                  <div className="flex gap-2 pt-0.5">
+                    <button type="button" onClick={cancelEdit} disabled={savingEdit}
+                      className="h-8 flex-1 bg-white border border-zinc-200 text-zinc-700 rounded-md font-semibold text-xs hover:bg-zinc-50 transition-colors">
+                      Cancel
+                    </button>
+                    <button type="submit" disabled={savingEdit || !editTerm.trim() || !editDef.trim()}
+                      className="h-8 flex-1 bg-primary hover:bg-primary/90 disabled:bg-zinc-300 disabled:text-zinc-500 text-white rounded-md font-semibold text-xs flex items-center justify-center gap-1.5 transition-colors shadow-sm">
+                      {savingEdit ? <Loader2 className="size-3.5 animate-spin" /> : <Save className="size-3.5" />}
+                      {savingEdit ? 'Saving...' : 'Save'}
+                    </button>
+                  </div>
+                </form>
+              ) : (
               <div key={k.id} className="group bg-white ring-1 ring-black/5 rounded-md p-3 flex items-start gap-3 hover:ring-black/10 transition-shadow">
                 <div className="min-w-0 flex-1">
                   <p className="font-semibold text-sm text-zinc-900 leading-tight">{k.term}</p>
@@ -608,12 +675,19 @@ function KeywordsPanel({ chapter, canEdit }) {
                   )}
                 </div>
                 {canEdit && (
-                  <button onClick={() => handleDelete(k.id)}
-                    className="p-1.5 text-zinc-300 hover:text-red-500 hover:bg-red-50 rounded-md transition-colors shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100">
-                    <Trash2 className="size-3.5" />
-                  </button>
+                  <div className="flex flex-col gap-1 shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                    <button onClick={() => openEdit(k)} title="Edit keyword"
+                      className="p-1.5 text-zinc-300 hover:text-primary hover:bg-primary/5 rounded-md transition-colors">
+                      <Edit className="size-3.5" />
+                    </button>
+                    <button onClick={() => handleDelete(k.id)} title="Delete keyword"
+                      className="p-1.5 text-zinc-300 hover:text-red-500 hover:bg-red-50 rounded-md transition-colors">
+                      <Trash2 className="size-3.5" />
+                    </button>
+                  </div>
                 )}
               </div>
+              )
             ))}
           </div>
         </div>
