@@ -34,6 +34,7 @@ export default function StudentOnlineClasses() {
     try { return localStorage.getItem('smartedz:ocStudentView') || 'card'; } catch (_) { return 'card'; }
   });
   const setLayoutView = (m) => { setLayout(m); try { localStorage.setItem('smartedz:ocStudentView', m); } catch (_) {} };
+  const [viewing, setViewing] = useState(null);
 
   const loadData = useCallback(async () => {
     if (!user?.id) return;
@@ -74,6 +75,8 @@ export default function StudentOnlineClasses() {
     }
   };
 
+  const openView = (c) => setViewing(c);
+
   return (
     <div className="w-full py-6 lg:py-8 px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 space-y-4 sm:space-y-6 animate-in fade-in duration-300 flex flex-col flex-1 min-h-[calc(100vh-64px)]">
       
@@ -84,6 +87,19 @@ export default function StudentOnlineClasses() {
         </h1>
         <p className="text-sm text-zinc-500 mt-1 font-medium">Join your live sessions or watch recorded lectures.</p>
       </header>
+
+      {/* Segmented Tabs Component */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-zinc-200 pb-4">
+        {['live', 'recorded'].map(t => (
+          <button key={t} onClick={() => setView(t)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-colors ${
+              view === t ? 'bg-primary text-white border border-primary shadow-sm' : 'bg-white text-zinc-600 hover:bg-zinc-50 border border-zinc-200 shadow-sm'
+            }`}>
+            {t === 'live' ? <Video className="size-3.5 shrink-0" /> : <PlayCircle className="size-3.5 shrink-0" />}
+            <span className="capitalize">{t} Classes</span>
+          </button>
+        ))}
+      </div>
 
       {/* Controls row — under the heading */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-3">
@@ -123,19 +139,6 @@ export default function StudentOnlineClasses() {
         </div>
       </div>
 
-      {/* Segmented Tabs Component */}
-      <div className="flex flex-wrap items-center gap-2 border-b border-zinc-200 pb-4">
-        {['live', 'recorded'].map(t => (
-          <button key={t} onClick={() => setView(t)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-colors ${
-              view === t ? 'bg-primary text-white border border-primary shadow-sm' : 'bg-white text-zinc-600 hover:bg-zinc-50 border border-zinc-200 shadow-sm'
-            }`}>
-            {t === 'live' ? <Video className="size-3.5 shrink-0" /> : <PlayCircle className="size-3.5 shrink-0" />}
-            <span className="capitalize">{t} Classes</span>
-          </button>
-        ))}
-      </div>
-
       <div className="flex-1">
         {loading ? (
           <div className="h-64 flex items-center justify-center">
@@ -155,6 +158,7 @@ export default function StudentOnlineClasses() {
               const isActionable = !isExpired;
               return (
                 <div key={c.id} className="group bg-white rounded-lg ring-1 ring-black/5 shadow-sm flex flex-col hover:ring-primary/30 hover:shadow-md transition-all p-4">
+                  <div onClick={() => openView(c)} className="cursor-pointer" title="View details">
                   <div className="flex items-start gap-3">
                     <div className={`size-10 rounded-lg flex items-center justify-center shrink-0 ring-1 ring-inset ${isLive ? 'bg-emerald-50 text-emerald-600 ring-emerald-600/20' : 'bg-primary/10 text-primary ring-primary/20'}`}>
                       {isLive ? <Video className="size-5" /> : <PlayCircle className="size-5" />}
@@ -179,9 +183,10 @@ export default function StudentOnlineClasses() {
                     )}
                   </div>
 
+                  </div>
                   <div className="mt-auto pt-4">
                     <button disabled={!isActionable} onClick={() => handleJoinOrWatch(c)}
-                      className={`w-full h-9 rounded-md font-semibold text-xs text-white transition-colors inline-flex items-center justify-center gap-1.5 shadow-sm ${!isActionable ? 'bg-zinc-300 text-zinc-500 cursor-not-allowed opacity-60' : isLive ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-primary hover:bg-primary/90'}`}>
+                      className={`w-full h-9 rounded-md font-semibold text-xs text-white transition-colors inline-flex items-center justify-center gap-1.5 shadow-sm ${!isActionable ? 'bg-zinc-300 text-zinc-500 cursor-not-allowed opacity-60' : 'bg-primary hover:bg-primary/90'}`}>
                       {isLive ? <><Video className="size-3.5" /> Join Live Class</> : <><PlayCircle className="size-3.5" /> Watch Recording</>}
                     </button>
                   </div>
@@ -219,7 +224,7 @@ export default function StudentOnlineClasses() {
                         </span>
                       </td>
                       <td className="px-5 py-4">
-                        <div className="font-semibold text-zinc-900 text-sm mb-1.5 line-clamp-1">{c.title}</div>
+                        <button type="button" onClick={() => openView(c)} title="View details" className="font-semibold text-zinc-900 text-sm mb-1.5 line-clamp-1 text-left hover:text-primary transition-colors">{c.title}</button>
                         <div className="flex flex-wrap gap-2">
                            {c.topic ? (
                             <span className="bg-primary/5 text-primary text-[10px] uppercase font-semibold tracking-wider px-2 py-0.5 rounded ring-1 ring-primary/20 inline-block">
@@ -253,7 +258,7 @@ export default function StudentOnlineClasses() {
                           onClick={() => handleJoinOrWatch(c)} 
                           className={`h-8 px-4 rounded-md font-semibold text-xs text-white transition-colors inline-flex items-center justify-center gap-1.5 shadow-sm ${
                             !isActionable ? 'bg-zinc-300 text-zinc-500 cursor-not-allowed opacity-60' :
-                            isLive ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-primary hover:bg-primary/90'
+                            'bg-primary hover:bg-primary/90'
                           }`}>
                           {isLive ? <><Video className="size-3.5"/> Join Live Class</> : <><PlayCircle className="size-3.5"/> Watch Recording</>}
                         </button>
@@ -266,6 +271,63 @@ export default function StudentOnlineClasses() {
           </div>
         )}
       </div>
+
+      {/* ---- READ-ONLY DETAILS (full description, like Homework) ---- */}
+      {viewing && (() => {
+        const vdt = new Date(viewing.class_datetime);
+        const vLive = viewing.class_type === 'live';
+        const vExpired = vLive && vdt < new Date();
+        const vActionable = !vExpired;
+        return (
+          <div className="fixed inset-0 z-[60] flex items-center justify-center bg-zinc-900/50 backdrop-blur-sm p-4" onClick={() => setViewing(null)}>
+            <div className="bg-white rounded-lg ring-1 ring-black/5 w-full max-w-lg max-h-[90vh] overflow-y-auto custom-scrollbar shadow-xl animate-in fade-in zoom-in-95 duration-200" onClick={e => e.stopPropagation()}>
+              <div className="p-5 border-b border-zinc-100 flex items-start justify-between gap-3 bg-zinc-50/50 rounded-t-lg sticky top-0">
+                <div className="flex items-start gap-3 min-w-0">
+                  <div className={`size-10 rounded-lg flex items-center justify-center shrink-0 ring-1 ring-inset ${vLive ? 'bg-emerald-50 text-emerald-600 ring-emerald-600/20' : 'bg-primary/10 text-primary ring-primary/20'}`}>
+                    {vLive ? <Video className="size-5" /> : <PlayCircle className="size-5" />}
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-base font-semibold text-zinc-900 leading-tight break-words">{viewing.title}</h2>
+                    <span className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">{vLive ? 'Live Class' : 'Recorded Class'}</span>
+                  </div>
+                </div>
+                <button onClick={() => setViewing(null)} className="text-zinc-400 hover:text-zinc-700 transition-colors p-1.5 hover:bg-zinc-100 rounded-md shrink-0"><X className="size-4" /></button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] font-medium text-zinc-500">
+                  <span className="inline-flex items-center gap-1.5"><Clock className="size-3.5 text-zinc-400" /> {vdt.toLocaleDateString()} \u00b7 {vdt.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>
+                  {vExpired && <span className="text-[10px] font-bold text-red-500 uppercase tracking-tight">Expired</span>}
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider bg-zinc-100 text-zinc-600 px-2 py-1 rounded">{viewing.subject_name}</span>
+                  {viewing.className && <span className="text-[10px] font-semibold uppercase tracking-wider bg-zinc-100 text-zinc-600 px-2 py-1 rounded">{viewing.className}{viewing.section ? ` - ${viewing.section}` : ''}</span>}
+                  {viewing.topic && <span className="text-[10px] font-semibold uppercase tracking-wider bg-primary/5 text-primary ring-1 ring-primary/20 px-2 py-1 rounded">{viewing.topic}</span>}
+                </div>
+                <div className="text-[11px] text-zinc-500 space-y-0.5">
+                  <div><span className="font-semibold text-zinc-600">Teacher:</span> {viewing.teacher_name}</div>
+                  {viewing.created_by_name && <div className="break-words"><span className="font-semibold text-zinc-600">By</span> {viewing.created_by_name}{viewing.created_at ? ` \u00b7 ${fmtIST(viewing.created_at)}` : ''}</div>}
+                </div>
+                <div>
+                  <p className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider mb-1.5">Description</p>
+                  {viewing.description && viewing.description.trim() ? (
+                    <p className="text-sm text-zinc-700 leading-relaxed whitespace-pre-wrap break-words">{viewing.description}</p>
+                  ) : (
+                    <p className="text-sm text-zinc-400 italic">No description added.</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="p-5 border-t border-zinc-100 flex justify-end gap-3 bg-zinc-50/50 rounded-b-lg">
+                <button type="button" onClick={() => setViewing(null)} className="h-9 px-4 bg-white border border-zinc-200 text-zinc-700 rounded-md font-semibold text-xs hover:bg-zinc-50 transition-colors">Close</button>
+                <button type="button" disabled={!vActionable} onClick={() => handleJoinOrWatch(viewing)} className={`h-9 px-6 rounded-md font-semibold text-xs text-white transition-colors inline-flex items-center justify-center gap-1.5 shadow-sm ${!vActionable ? 'bg-zinc-300 text-zinc-500 cursor-not-allowed opacity-60' : 'bg-primary hover:bg-primary/90'}`}>
+                  {vLive ? <><Video className="size-3.5" /> Join Live Class</> : <><PlayCircle className="size-3.5" /> Watch Recording</>}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

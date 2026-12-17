@@ -4,7 +4,7 @@ import { API_BASE_URL } from '../../apiConfig';
 import { 
   Users, Calendar, Clock, GraduationCap, Target, 
   Video, Edit, Trash2, Search, X, Link as LinkIcon, Plus, Loader2, ChevronDown, Save, User,
-  HelpCircle, ShieldCheck
+  HelpCircle, ShieldCheck, LayoutGrid, List, FileText
 } from 'lucide-react';
 
 // Render a UTC datetime (Railway stores UTC) as IST for display. Handles
@@ -60,6 +60,16 @@ export default function TeacherAdminPTM({ canEdit = false, canDelete = false }) 
   const [meetings, setMeetings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
+
+  // Card / List view toggle (card is the default), persisted per-browser.
+  const VIEW_KEY = 'smartedz:ptmView';
+  const [viewMode, setViewMode] = useState(() => {
+    try { return localStorage.getItem(VIEW_KEY) || 'card'; } catch { return 'card'; }
+  });
+  useEffect(() => { try { localStorage.setItem(VIEW_KEY, viewMode); } catch {} }, [viewMode]);
+
+  // Read-only details popup (shows the full meeting focus + notes/description).
+  const [viewing, setViewing] = useState(null);
 
   // List filters (client-side, over the already-loaded meetings). '' = All.
   const [classFilter, setClassFilter]     = useState('');
@@ -259,12 +269,26 @@ export default function TeacherAdminPTM({ canEdit = false, canDelete = false }) 
           </div>
         </div>
         
-        {canEdit && (
-          <button onClick={openCreate}
-            className="h-9 px-4 bg-primary hover:bg-primary/90 text-white rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-colors w-full sm:w-auto shrink-0 sm:ml-auto">
-            <Plus className="size-3.5" /> Schedule Meeting
-          </button>
-        )}
+        <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
+          {/* Card / List toggle */}
+          <div className="flex items-center gap-1 bg-zinc-100 rounded-md p-1 shrink-0">
+            <button onClick={() => setViewMode('card')} title="Card view"
+              className={`size-7 flex items-center justify-center rounded transition-colors ${viewMode === 'card' ? 'bg-white text-primary shadow-sm' : 'text-zinc-400 hover:text-zinc-600'}`}>
+              <LayoutGrid className="size-4" />
+            </button>
+            <button onClick={() => setViewMode('list')} title="List view"
+              className={`size-7 flex items-center justify-center rounded transition-colors ${viewMode === 'list' ? 'bg-white text-primary shadow-sm' : 'text-zinc-400 hover:text-zinc-600'}`}>
+              <List className="size-4" />
+            </button>
+          </div>
+
+          {canEdit && (
+            <button onClick={openCreate}
+              className="h-9 px-4 bg-primary hover:bg-primary/90 text-white rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-colors flex-1 sm:flex-none shrink-0">
+              <Plus className="size-3.5" /> Schedule Meeting
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="flex-1">
@@ -276,6 +300,74 @@ export default function TeacherAdminPTM({ canEdit = false, canDelete = false }) 
           <div className="bg-white p-12 rounded-lg ring-1 ring-black/5 border-dashed text-center flex flex-col items-center">
             <Users className="size-10 text-zinc-300 mb-3" />
             <p className="text-zinc-500 text-sm font-medium">{hasActiveFilter ? 'No meetings match your filters.' : 'No meetings found.'}</p>
+          </div>
+        ) : viewMode === 'card' ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {filtered.map(item => {
+              const meetingDate = new Date(item.meeting_datetime);
+              const isExpired = meetingDate < new Date();
+              const isCompleted = item.status === 'Completed';
+              const isJoinable = item.status === 'Scheduled' && item.meeting_link && !isExpired;
+              return (
+                <div key={item.id} className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm p-4 flex flex-col hover:ring-primary/30 hover:shadow-md transition-all group">
+                  <div className="flex items-start justify-between gap-2 mb-3">
+                    <button onClick={() => setViewing(item)} className="text-left min-w-0 flex-1">
+                      <h3 className="font-semibold text-zinc-900 text-sm line-clamp-2 group-hover:text-primary transition-colors">{item.subject_focus || 'General'}</h3>
+                      <div className="text-[11px] text-zinc-500 flex items-center gap-1 mt-1">
+                        <GraduationCap className="size-3 shrink-0" />
+                        {item.className ? `${item.className}${item.section ? ` - ${item.section}` : ''}` : 'All Classes'}
+                      </div>
+                    </button>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider ring-1 ring-inset shrink-0 ${
+                      isCompleted ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20' : (isExpired ? 'bg-red-50 text-red-600 ring-red-600/20' : 'bg-primary/10 text-primary ring-primary/20')
+                    }`}>
+                      {isExpired && !isCompleted ? 'Expired' : item.status}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5 text-[11px] text-zinc-600 mb-3">
+                    <div className="flex items-center gap-1.5">
+                      <User className="size-3 text-zinc-400 shrink-0" />
+                      <span className="font-medium text-zinc-800">{item.teacher_name || 'N/A'}</span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <Clock className="size-3 text-zinc-400 shrink-0" />
+                      {meetingDate.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}, {meetingDate.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+                    </div>
+                  </div>
+
+                  {item.notes ? (
+                    <p className="text-xs text-zinc-500 line-clamp-2 mb-3">{item.notes}</p>
+                  ) : (
+                    <p className="text-xs text-zinc-400 italic mb-3">No additional notes</p>
+                  )}
+
+                  <div className="mt-auto pt-3 border-t border-zinc-100 flex items-center justify-between gap-2">
+                    <button onClick={() => setViewing(item)} className="text-[11px] font-semibold text-primary hover:text-primary/80 transition-colors">
+                      View details
+                    </button>
+                    <div className="flex items-center gap-1.5">
+                      <button disabled={!isJoinable} onClick={() => handleJoinMeeting(item.meeting_link)}
+                        className={`h-8 px-3 rounded-md font-semibold text-xs text-white transition-colors flex items-center gap-1.5 shadow-sm ${
+                          isJoinable ? 'bg-primary hover:bg-primary/90' : 'bg-zinc-300 text-zinc-500 cursor-not-allowed opacity-60'
+                        }`}>
+                        <Video className="size-3.5" /> Join
+                      </button>
+                      {canEdit && (
+                        <button onClick={() => openEdit(item)} className="size-8 bg-white hover:bg-zinc-50 text-zinc-600 hover:text-primary rounded-md flex items-center justify-center transition-colors shadow-sm ring-1 ring-black/5" title="Edit">
+                          <Edit className="size-3.5" />
+                        </button>
+                      )}
+                      {canDelete && (
+                        <button onClick={() => handleDelete(item)} className="size-8 bg-white hover:bg-zinc-50 text-zinc-600 hover:text-red-600 rounded-md flex items-center justify-center transition-colors shadow-sm ring-1 ring-black/5" title="Delete">
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         ) : (
           <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-x-auto custom-scrollbar">
@@ -316,7 +408,7 @@ export default function TeacherAdminPTM({ canEdit = false, canDelete = false }) 
                         </div>
                       </td>
                       <td className="px-5 py-4">
-                        <div className="font-semibold text-zinc-900 text-sm line-clamp-1">{item.subject_focus || 'General'}</div>
+                        <button onClick={() => setViewing(item)} className="font-semibold text-zinc-900 text-sm line-clamp-1 text-left hover:text-primary transition-colors">{item.subject_focus || 'General'}</button>
                         {item.notes ? (
                           <div className="text-xs text-zinc-500 mt-1 line-clamp-1 max-w-[250px]" title={item.notes}>{item.notes}</div>
                         ) : (
@@ -388,6 +480,93 @@ export default function TeacherAdminPTM({ canEdit = false, canDelete = false }) 
           </div>
         )}
       </div>
+
+      {viewing && (() => {
+        const v = viewing;
+        const meetingDate = new Date(v.meeting_datetime);
+        const isExpired = meetingDate < new Date();
+        const isCompleted = v.status === 'Completed';
+        const isJoinable = v.status === 'Scheduled' && v.meeting_link && !isExpired;
+        return (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center bg-zinc-900/40 backdrop-blur-sm p-4" onClick={() => setViewing(null)}>
+            <div className="bg-white rounded-lg ring-1 ring-black/5 w-full max-w-lg shadow-xl relative max-h-[90vh] flex flex-col animate-in fade-in zoom-in-95 duration-200" onClick={e => e.stopPropagation()}>
+              <div className="p-5 border-b border-zinc-100 flex justify-between items-start gap-3 bg-zinc-50/50 rounded-t-lg shrink-0">
+                <div className="min-w-0">
+                  <h2 className="text-lg font-semibold text-zinc-900 break-words">{v.subject_focus || 'General'}</h2>
+                  <div className="text-xs text-zinc-500 flex items-center gap-1.5 mt-1">
+                    <GraduationCap className="size-3.5 shrink-0" />
+                    {v.className ? `${v.className}${v.section ? ` - ${v.section}` : ''}` : 'All Classes'}
+                  </div>
+                </div>
+                <button onClick={() => setViewing(null)} className="text-zinc-400 hover:text-zinc-700 transition-colors p-1.5 hover:bg-zinc-100 rounded-md shrink-0">
+                  <X className="size-4" />
+                </button>
+              </div>
+
+              <div className="p-5 sm:p-6 overflow-y-auto custom-scrollbar space-y-5">
+                <div className="grid grid-cols-2 gap-4">
+                  <div>
+                    <p className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider mb-1">Teacher</p>
+                    <p className="text-sm font-medium text-zinc-800 flex items-center gap-1.5"><User className="size-3.5 text-zinc-400 shrink-0" />{v.teacher_name || 'N/A'}</p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider mb-1">Status</p>
+                    <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider ring-1 ring-inset ${
+                      isCompleted ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20' : (isExpired ? 'bg-red-50 text-red-600 ring-red-600/20' : 'bg-primary/10 text-primary ring-primary/20')
+                    }`}>
+                      {isExpired && !isCompleted ? 'Expired' : v.status}
+                    </span>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider mb-1">Date & Time</p>
+                    <p className="text-sm font-medium text-zinc-800 flex items-center gap-1.5"><Clock className="size-3.5 text-zinc-400 shrink-0" />{meetingDate.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}, {meetingDate.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}</p>
+                  </div>
+                  <div>
+                    <p className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider mb-1">Created By</p>
+                    <p className="text-sm font-medium text-zinc-800">{v.created_by_name || '-'}</p>
+                    {v.created_at && <p className="text-[11px] text-zinc-400 mt-0.5">{fmtIST(v.created_at)}</p>}
+                  </div>
+                </div>
+
+                {v.meeting_link && (
+                  <div>
+                    <p className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">Meeting Link</p>
+                    <a href={v.meeting_link} target="_blank" rel="noopener noreferrer" className="text-sm text-primary hover:underline break-all flex items-center gap-1.5">
+                      <LinkIcon className="size-3.5 shrink-0" /> {v.meeting_link}
+                    </a>
+                  </div>
+                )}
+
+                <div>
+                  <p className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider mb-1.5 flex items-center gap-1"><FileText className="size-3" /> Notes / Description</p>
+                  {v.notes ? (
+                    <p className="text-sm text-zinc-700 whitespace-pre-wrap break-words leading-relaxed">{v.notes}</p>
+                  ) : (
+                    <p className="text-sm text-zinc-400 italic">No additional notes were added for this meeting.</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="p-5 border-t border-zinc-100 flex justify-end gap-3 bg-zinc-50/50 rounded-b-lg shrink-0">
+                {v.meeting_link && (
+                  <button disabled={!isJoinable} onClick={() => handleJoinMeeting(v.meeting_link)}
+                    className={`h-9 px-5 rounded-md font-semibold text-xs text-white transition-colors flex items-center justify-center gap-2 shadow-sm ${
+                      isJoinable ? 'bg-primary hover:bg-primary/90' : 'bg-zinc-300 text-zinc-500 cursor-not-allowed opacity-60'
+                    }`}>
+                    <Video className="size-3.5" /> Join Meeting
+                  </button>
+                )}
+                {canEdit && (
+                  <button onClick={() => { setViewing(null); openEdit(v); }}
+                    className="h-9 px-5 bg-white border border-zinc-200 text-zinc-700 rounded-md font-semibold text-xs hover:bg-zinc-50 transition-colors flex items-center gap-2">
+                    <Edit className="size-3.5" /> Edit
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {isModalOpen && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-zinc-900/40 backdrop-blur-sm p-4">

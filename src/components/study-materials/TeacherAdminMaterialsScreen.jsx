@@ -454,7 +454,7 @@ export default function TeacherAdminMaterialsScreen() {
                       <td className="px-5 py-4 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-2">
                           <button onClick={() => setViewingMaterial(item)}
-                            className="h-8 px-3 bg-white border border-zinc-200 text-zinc-700 hover:text-primary hover:border-primary/30 hover:bg-primary/5 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors">
+                            className="h-8 px-3 bg-primary hover:bg-primary/90 text-white rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors">
                             <FolderOpen className="size-3.5" /> Open
                           </button>
                           {(canEdit || isAdmin) && (

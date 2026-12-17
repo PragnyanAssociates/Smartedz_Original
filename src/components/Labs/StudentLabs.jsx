@@ -4,7 +4,7 @@ import { API_BASE_URL } from '../../apiConfig';
 import {
   Loader2, FlaskConical, Video, LinkIcon, Radio, ExternalLink,
   Search, BookOpen, Clock, ArrowLeft, User, FileText, PencilLine,
-  HelpCircle, X, ShieldCheck
+  HelpCircle, X, ShieldCheck, LayoutGrid, List
 } from 'lucide-react';
 
 // =====================================================================
@@ -92,6 +92,12 @@ export default function StudentLabs() {
   const [query, setQuery]     = useState('');
   const [openLab, setOpenLab] = useState(null);   // lab object for detail view
 
+  // Card is the default layout; remembered per browser.
+  const [layout, setLayout] = useState(() => {
+    try { return localStorage.getItem('smartedz:labsStudentView') || 'card'; } catch (_) { return 'card'; }
+  });
+  const setLayoutView = (m) => { setLayout(m); try { localStorage.setItem('smartedz:labsStudentView', m); } catch (_) {} };
+
   const load = useCallback(async () => {
     if (!user?.id) return;
     setLoading(true);
@@ -141,6 +147,21 @@ export default function StudentLabs() {
             placeholder="Search labs..."
             className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-9 pr-4 text-sm outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors placeholder:text-zinc-400" />
         </div>
+        {/* Card / List view toggle — card is the default */}
+        <div className="flex items-center gap-1 bg-zinc-100/80 p-1 rounded-md shrink-0 self-start sm:self-auto">
+          <button onClick={() => setLayoutView('card')} title="Card view"
+            className={`size-7 flex items-center justify-center rounded transition-colors ${
+              layout === 'card' ? 'bg-white text-primary shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
+            }`}>
+            <LayoutGrid className="size-4" />
+          </button>
+          <button onClick={() => setLayoutView('list')} title="List view"
+            className={`size-7 flex items-center justify-center rounded transition-colors ${
+              layout === 'list' ? 'bg-white text-primary shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
+            }`}>
+            <List className="size-4" />
+          </button>
+        </div>
       </div>
 
       <div className="flex-1">
@@ -153,7 +174,7 @@ export default function StudentLabs() {
             <FlaskConical className="size-10 text-zinc-300 mb-3" />
             <p className="text-zinc-500 text-sm font-medium">No labs posted for your class yet.</p>
           </div>
-        ) : (
+        ) : layout === 'card' ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
             {filtered.map(lab => {
               const counts = (lab.resources || []).reduce((acc, r) => {
@@ -204,6 +225,51 @@ export default function StudentLabs() {
                 </button>
               );
             })}
+          </div>
+        ) : (
+          <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-x-auto custom-scrollbar">
+            <table className="w-full text-left border-collapse min-w-[720px]">
+              <thead className="bg-zinc-50/80">
+                <tr>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100">Lab</th>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100">Subject</th>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100">Resources</th>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100">Created By</th>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {filtered.map(lab => {
+                  const count = (lab.resources || []).length;
+                  return (
+                    <tr key={lab.id} className="hover:bg-zinc-50/60 transition-colors cursor-pointer" onClick={() => setOpenLab(lab)}>
+                      <td className="px-5 py-4">
+                        <div className="flex items-center gap-3">
+                          <div className="size-9 bg-primary/10 rounded-md flex items-center justify-center text-primary shrink-0 ring-1 ring-inset ring-primary/20">
+                            <FlaskConical className="size-4" />
+                          </div>
+                          <div className="font-semibold text-zinc-900 text-sm break-words">{lab.title}</div>
+                        </div>
+                      </td>
+                      <td className="px-5 py-4 text-xs font-medium text-zinc-600 whitespace-nowrap">{lab.subject_name || 'General'}</td>
+                      <td className="px-5 py-4 text-xs font-medium text-zinc-500 whitespace-nowrap">
+                        {count > 0 ? `${count} resource${count !== 1 ? 's' : ''}` : 'No resources'}
+                      </td>
+                      <td className="px-5 py-4 text-xs font-medium text-zinc-600 whitespace-nowrap">
+                        <div>{lab.created_by_name || '\u2014'}</div>
+                        {lab.created_at && <div className="text-[11px] text-zinc-400 mt-0.5">{fmtIST(lab.created_at)}</div>}
+                      </td>
+                      <td className="px-5 py-4 text-right whitespace-nowrap">
+                        <button onClick={(e) => { e.stopPropagation(); setOpenLab(lab); }}
+                          className="h-8 px-3 bg-primary hover:bg-primary/90 text-white rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors">
+                          <ExternalLink className="size-3.5" /> Open
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </div>

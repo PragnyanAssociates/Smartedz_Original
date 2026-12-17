@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { API_BASE_URL } from '../../apiConfig';
 import {
   Plus, Edit, Trash2, X, Eye, Loader2, ArrowLeft, CalendarDays,
-  Clock, MapPin, AlertTriangle, Star, ChevronDown, User
+  Clock, MapPin, AlertTriangle, Star, ChevronDown, User, Search
 } from 'lucide-react';
 
 // =====================================================================
@@ -80,6 +80,7 @@ export default function SchedulesManager({ canManage }) {
   // ------------ filters -------------------
   const [activeTab, setActiveTab] = useState('Internal');
   const [filterClass, setFilterClass] = useState('all');
+  const [query, setQuery] = useState('');
 
   // ------------ modal state ---------------
   const [showModal, setShowModal] = useState(false);
@@ -110,12 +111,17 @@ export default function SchedulesManager({ canManage }) {
   useEffect(() => { load(); }, [load]);
 
   const filtered = useMemo(() => {
+    const q = query.toLowerCase().trim();
     return schedules.filter(s => {
       if (s.exam_type !== activeTab) return false;
-      if (filterClass === 'all') return true;
-      return String(s.class_id) === String(filterClass);
+      if (filterClass !== 'all' && String(s.class_id) !== String(filterClass)) return false;
+      if (q) {
+        const hay = `${s.title || ''} ${s.subtitle || ''} ${s.className || ''} ${s.section || ''} ${s.created_by_name || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
     });
-  }, [schedules, activeTab, filterClass]);
+  }, [schedules, activeTab, filterClass, query]);
 
   const openAdd = () => {
     setEditing(null);
@@ -283,6 +289,12 @@ export default function SchedulesManager({ canManage }) {
         </div>
 
         <div className="flex flex-col sm:flex-row gap-3 items-center w-full sm:w-auto">
+          <div className="relative w-full sm:w-56">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 size-4" />
+            <input value={query} onChange={e => setQuery(e.target.value)}
+              placeholder="Search schedules..."
+              className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-9 pr-4 text-sm outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors placeholder:text-zinc-400" />
+          </div>
           <div className="relative w-full sm:w-48">
             <select value={filterClass} onChange={e => setFilterClass(e.target.value)}
               className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none transition-colors">

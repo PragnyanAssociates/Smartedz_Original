@@ -5,7 +5,7 @@ import {
   Plus, Edit, Trash2, X, Search, Loader2, FlaskConical,
   Video, LinkIcon, Radio, ChevronDown, Save, FileText,
   UploadCloud, ExternalLink, ArrowLeft, BookOpen, User, Clock, PencilLine,
-  HelpCircle, ShieldCheck
+  HelpCircle, ShieldCheck, LayoutGrid, List
 } from 'lucide-react';
 
 // =====================================================================
@@ -124,6 +124,12 @@ export default function TeacherLabs({ canManage = true }) {
   // Form State
   const [form, setForm] = useState({ title: '', description: '', class_id: '', subject_id: '' });
   const [resources, setResources] = useState([]);
+
+  // Card is the default layout; remembered per browser.
+  const [viewMode, setViewMode] = useState(() => {
+    try { return localStorage.getItem('smartedz:labsView') || 'card'; } catch (_) { return 'card'; }
+  });
+  const setView = (m) => { setViewMode(m); try { localStorage.setItem('smartedz:labsView', m); } catch (_) {} };
 
   // --- API Actions ---
   const load = useCallback(async () => {
@@ -485,8 +491,8 @@ export default function TeacherLabs({ canManage = true }) {
   return (
     <div className="w-full py-6 lg:py-8 px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 space-y-4 sm:space-y-6 animate-in fade-in duration-300 flex flex-col flex-1 min-h-[calc(100vh-64px)]">
 
-      {/* Changed lg:flex-row and added flex-wrap to the controls wrapper to prevent button cutoffs */}
-      <header className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
+      {/* Header: title + guide */}
+      <header className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
         <div className="flex flex-col shrink-0">
           <h1 className="text-xl font-semibold text-zinc-900 tracking-tight flex items-center gap-2">
             <FlaskConical className="text-primary size-5" />
@@ -496,48 +502,60 @@ export default function TeacherLabs({ canManage = true }) {
             Post videos, links and live classes for your students.
           </p>
         </div>
+        <LabsHelp canManage={canManage} />
+      </header>
 
-        {/* Added flex-wrap here so the items drop gracefully instead of overflowing the screen edge */}
-        <div className="flex flex-wrap items-center justify-start xl:justify-end gap-3 w-full xl:w-auto">
-          {/* Class + Subject filters */}
-          <div className="grid grid-cols-2 sm:flex sm:flex-row gap-3 w-full sm:w-auto">
-            <div className="relative w-full sm:w-36">
-              <select value={classFilter} onChange={e => onClassFilterChange(e.target.value)}
-                className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
-                <option value="">All Classes</option>
-                {classes.map(c => <option key={c.id} value={String(c.id)}>{classLabel(c)}</option>)}
-              </select>
-              <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            </div>
-            <div className="relative w-full sm:w-36">
-              <select value={subjectFilter} onChange={e => setSubjectFilter(e.target.value)}
-                className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
-                <option value="">All Subjects</option>
-                {subjectFilterOptions.map(s => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
-              </select>
-              <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            </div>
+      {/* Controls row — under the heading, like the other screens */}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+        <div className="relative w-full sm:w-64 shrink-0">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 size-4" />
+          <input value={query} onChange={e => setQuery(e.target.value)}
+            placeholder="Search labs..."
+            className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-9 pr-4 text-sm outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors placeholder:text-zinc-400" />
+        </div>
+
+        <div className="grid grid-cols-2 sm:flex sm:flex-row gap-3 w-full sm:w-auto">
+          <div className="relative w-full sm:w-40">
+            <select value={classFilter} onChange={e => onClassFilterChange(e.target.value)}
+              className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+              <option value="">All Classes</option>
+              {classes.map(c => <option key={c.id} value={String(c.id)}>{classLabel(c)}</option>)}
+            </select>
+            <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
-
-          <div className="relative w-full sm:flex-1 lg:w-56 lg:flex-none shrink-0">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 size-4" />
-            <input value={query} onChange={e => setQuery(e.target.value)}
-              placeholder="Search labs..."
-              className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-9 pr-4 text-sm outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors placeholder:text-zinc-400" />
-          </div>
-
-          {/* Grouped the action buttons so they stay together when wrapping */}
-          <div className="flex items-center gap-3 w-full sm:w-auto">
-            <LabsHelp canManage={canManage} />
-            {canManage && (
-              <button onClick={openCreate}
-                className="h-9 px-4 bg-primary hover:bg-primary/90 text-white rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-colors w-full sm:w-auto shrink-0">
-                <Plus className="size-3.5" /> Create Lab
-              </button>
-            )}
+          <div className="relative w-full sm:w-40">
+            <select value={subjectFilter} onChange={e => setSubjectFilter(e.target.value)}
+              className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+              <option value="">All Subjects</option>
+              {subjectFilterOptions.map(s => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
+            </select>
+            <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
         </div>
-      </header>
+
+        <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
+          <div className="flex items-center gap-1 bg-zinc-100/80 p-1 rounded-md shrink-0">
+            <button onClick={() => setView('card')} title="Card view"
+              className={`size-7 flex items-center justify-center rounded transition-colors ${
+                viewMode === 'card' ? 'bg-white text-primary shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
+              }`}>
+              <LayoutGrid className="size-4" />
+            </button>
+            <button onClick={() => setView('list')} title="List view"
+              className={`size-7 flex items-center justify-center rounded transition-colors ${
+                viewMode === 'list' ? 'bg-white text-primary shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
+              }`}>
+              <List className="size-4" />
+            </button>
+          </div>
+          {canManage && (
+            <button onClick={openCreate}
+              className="h-9 px-4 bg-primary hover:bg-primary/90 text-white rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-colors flex-1 sm:flex-none shrink-0">
+              <Plus className="size-3.5" /> Create Lab
+            </button>
+          )}
+        </div>
+      </div>
 
       <div className="flex-1">
         {loading ? (
@@ -550,7 +568,7 @@ export default function TeacherLabs({ canManage = true }) {
             <p className="text-zinc-500 text-sm font-medium">{hasActiveFilter ? 'No labs match your filters.' : 'No digital labs yet.'}</p>
             {canManage && !hasActiveFilter && <p className="text-zinc-400 text-xs mt-1.5">Click "Create Lab" to begin.</p>}
           </div>
-        ) : (
+        ) : viewMode === 'card' ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
             {filtered.map(lab => (
               <div
@@ -620,6 +638,65 @@ export default function TeacherLabs({ canManage = true }) {
                 </div>
               </div>
             ))}
+          </div>
+        ) : (
+          <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-x-auto custom-scrollbar">
+            <table className="w-full text-left border-collapse min-w-[760px]">
+              <thead className="bg-zinc-50/80">
+                <tr>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100">Lab</th>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100">Class / Subject</th>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100">Resources</th>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100">Created By</th>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {filtered.map(lab => (
+                  <tr key={lab.id} className="hover:bg-zinc-50/60 transition-colors group cursor-pointer" onClick={() => setViewingLab(lab)}>
+                    <td className="px-5 py-4">
+                      <div className="flex items-center gap-3">
+                        <div className="size-9 bg-primary/10 rounded-md flex items-center justify-center text-primary shrink-0 ring-1 ring-inset ring-primary/20">
+                          <FlaskConical className="size-4" />
+                        </div>
+                        <div className="font-semibold text-zinc-900 text-sm break-words">{lab.title}</div>
+                      </div>
+                    </td>
+                    <td className="px-5 py-4 text-xs font-medium text-zinc-600">
+                      <div>{lab.class_group || '\u2014'}</div>
+                      {lab.subject_name && <div className="text-[11px] text-zinc-400 mt-0.5">{lab.subject_name}</div>}
+                    </td>
+                    <td className="px-5 py-4 text-xs font-medium text-zinc-500 whitespace-nowrap">
+                      {lab.resource_count > 0 ? `${lab.resource_count} resource${lab.resource_count !== 1 ? 's' : ''}` : 'Empty'}
+                    </td>
+                    <td className="px-5 py-4 text-xs font-medium text-zinc-600 whitespace-nowrap">
+                      <div>{lab.created_by_name || '\u2014'}</div>
+                      {lab.created_at && <div className="text-[11px] text-zinc-400 mt-0.5">{fmtIST(lab.created_at)}</div>}
+                    </td>
+                    <td className="px-5 py-4 text-right whitespace-nowrap">
+                      <div className="flex items-center justify-end gap-2">
+                        <button onClick={(e) => { e.stopPropagation(); setViewingLab(lab); }}
+                          className="h-8 px-3 bg-primary hover:bg-primary/90 text-white rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors">
+                          <ExternalLink className="size-3.5" /> Open
+                        </button>
+                        {canManage && (
+                          <>
+                            <button onClick={(e) => openEdit(lab, e)} title="Edit"
+                              className="size-8 bg-white hover:bg-zinc-50 text-zinc-600 hover:text-primary rounded-md flex items-center justify-center transition-colors shadow-sm ring-1 ring-black/5">
+                              <Edit className="size-3.5" />
+                            </button>
+                            <button onClick={(e) => handleDelete(lab, e)} title="Delete"
+                              className="size-8 bg-white hover:bg-zinc-50 text-zinc-600 hover:text-red-600 rounded-md flex items-center justify-center transition-colors shadow-sm ring-1 ring-black/5">
+                              <Trash2 className="size-3.5" />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         )}
       </div>
