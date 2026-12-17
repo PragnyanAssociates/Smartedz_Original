@@ -186,22 +186,16 @@ export default function AdmissionsScreen() {
     return data.filter(it => normGrade(it.joining_grade) === normGrade(filterJoiningClass));
   }, [data, filterJoiningClass]);
 
+  // The single top "Download (Excel)" button exports EVERY application —
+  // Pending + Approved + Rejected together — for the selected academic year,
+  // grouped by status in one workbook (not just the tab you're viewing).
   const handleDownload = useCallback(async () => {
     if (!user?.institutionId) return;
     setDownloading(true);
     try {
       const params = new URLSearchParams();
       params.set('academic_year_id', filterYear || 'all');
-      let url, fallback;
-      if (tab === 'Pending') {
-        params.set('scope', 'pending');
-        url = `${API_BASE_URL}/admin/preadmissions/${user.institutionId}/export?${params.toString()}`;
-        fallback = 'PreAdmissions';
-      } else {
-        params.set('status', tab);
-        url = `${API_BASE_URL}/admin/admissions/${user.institutionId}/export?${params.toString()}`;
-        fallback = `Admissions_${tab}`;
-      }
+      const url = `${API_BASE_URL}/admin/admissions/${user.institutionId}/export-all?${params.toString()}`;
       const res = await fetch(url);
       if (!res.ok) throw new Error('Could not generate the Excel file.');
       const blob = await res.blob();
@@ -209,12 +203,12 @@ export default function AdmissionsScreen() {
       const a = document.createElement('a');
       a.href = href;
       const yearBit = (filterYear === 'all' || !selYearName) ? 'AllYears' : selYearName.replace(/[^a-z0-9\-]/gi, '_');
-      a.download = `${fallback}_${yearBit}.xlsx`;
+      a.download = `Admissions_All_${yearBit}.xlsx`;
       document.body.appendChild(a); a.click(); a.remove();
       URL.revokeObjectURL(href);
     } catch (e) { alert(e.message || 'Download failed.'); }
     setDownloading(false);
-  }, [user, filterYear, tab, selYearName]);
+  }, [user, filterYear, selYearName]);
 
   if (!canRead && !isAdmin) {
     return (
@@ -504,18 +498,18 @@ export default function AdmissionsScreen() {
 
               <div className="p-5 sm:p-6 overflow-y-auto custom-scrollbar space-y-6">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <AuditRow icon={User} label="Created By" name={selectedItem.created_by_name} time={fmtIST(selectedItem.submission_date)} />
+                  <AuditRow icon={User} label="Created By" name={selectedItem.created_by_name} time={selectedItem.submission_date_ist || fmtIST(selectedItem.submission_date)} />
                   {selectedItem.status !== 'Pending' && (
                     <AuditRow
                       icon={selectedItem.status === 'Approved' ? Check : X}
                       label={`${selectedItem.status} By`} name={selectedItem.verified_by_name}
-                      time={fmtIST(selectedItem.verified_at)} tone={selectedItem.status === 'Approved' ? 'emerald' : 'red'} />
+                      time={selectedItem.verified_at_ist || fmtIST(selectedItem.verified_at)} tone={selectedItem.status === 'Approved' ? 'emerald' : 'red'} />
                   )}
                   {selectedItem.status !== 'Pending' && (
                     <AuditRow icon={CalendarRange} label="Admission Year" name={selectedItem.admission_year || '—'} time="" />
                   )}
                   {selectedItem.updated_by_name && (
-                    <AuditRow icon={Edit} label="Last Updated By" name={selectedItem.updated_by_name} time={fmtIST(selectedItem.updated_at)} />
+                    <AuditRow icon={Edit} label="Last Updated By" name={selectedItem.updated_by_name} time={selectedItem.updated_at_ist || fmtIST(selectedItem.updated_at)} />
                   )}
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

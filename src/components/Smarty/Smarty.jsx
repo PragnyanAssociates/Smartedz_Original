@@ -1123,14 +1123,12 @@ function Message({ m, onNav }) {
             <div className="smy-ttl">{it.ttl}{it.isNew && <span className="smy-tag">New</span>}</div><div className="smy-bd">{it.bd}</div>
           </div>))}</div>}
         {a.link && <><br /><button className="smy-act" onClick={() => onNav(a.link)}>{a.linkLabel || 'Open'} <span className="smy-arw">▸</span></button></>}
-        {/* Copy — on EVERY answer. Copies the structured plain text above. */}
-        <div className="smy-copyrow">
-          <button className={`smy-copy ${copied ? 'done' : ''}`} onClick={handleCopy} title="Copy answer" aria-label="Copy answer">
-            {copied
-              ? <><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg> Copied</>
-              : <><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg> Copy</>}
-          </button>
-        </div>
+        {/* Copy — small icon pinned to the top-right corner of the bubble. */}
+        <button className={`smy-copy ${copied ? 'done' : ''}`} onClick={handleCopy} title={copied ? 'Copied' : 'Copy answer'} aria-label="Copy answer">
+          {copied
+            ? <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round"><path d="M20 6 9 17l-5-5" /></svg>
+            : <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg>}
+        </button>
       </div>
     </div>
   );
@@ -1420,7 +1418,7 @@ const CSS = `
 .smy-mini{width:40px;height:40px;flex:0 0 auto;align-self:flex-end}
 .smy-mini img{width:40px;height:40px;object-fit:contain}
 .smy-bubble{padding:9px 12px;border-radius:12px;font-size:12px;font-weight:600;max-width:85%;color:var(--ink);line-height:1.4}
-.smy-bot .smy-bubble{background:color-mix(in srgb,var(--tone,var(--brand)) 9%,var(--panel));border:1.5px solid color-mix(in srgb,var(--tone,var(--brand)) 22%,transparent);border-bottom-left-radius:4px;box-shadow:0 6px 18px -10px color-mix(in srgb,var(--tone,var(--brand)) 70%,transparent)}
+.smy-bot .smy-bubble{position:relative;padding-right:30px;background:color-mix(in srgb,var(--tone,var(--brand)) 9%,var(--panel));border:1.5px solid color-mix(in srgb,var(--tone,var(--brand)) 22%,transparent);border-bottom-left-radius:4px;box-shadow:0 6px 18px -10px color-mix(in srgb,var(--tone,var(--brand)) 70%,transparent)}
 .smy-bot .smy-plain{background:var(--panel);border-color:var(--line)}
 .smy-me{flex-direction:row-reverse}.smy-me .smy-bubble{background:linear-gradient(135deg,var(--ga),var(--me));color:#fff;border-bottom-right-radius:4px;box-shadow:0 5px 14px -7px rgba(91,87,230,.7)}
 .smy-bubble b{font-weight:800}
@@ -1547,12 +1545,11 @@ const CSS = `
 .smy-dpill{font-size:10.5px;font-weight:800;color:var(--ink);background:color-mix(in srgb,var(--ct,var(--brand)) 14%,var(--panel));border:1px solid color-mix(in srgb,var(--ct,var(--brand)) 36%,transparent);padding:4px 9px;border-radius:7px;display:inline-flex;align-items:center;gap:5px}
 .smy-aibadge{display:inline-block;margin-left:6px;font-family:var(--fh);font-size:9px;font-weight:700;color:#fff;background:linear-gradient(135deg,var(--ga),var(--gb));padding:1px 7px;border-radius:999px;vertical-align:middle;letter-spacing:.3px}
 .smy-smbadge{display:inline-block;margin-left:6px;font-family:var(--fh);font-size:9px;font-weight:700;color:#fff;background:linear-gradient(135deg,var(--brand),var(--violet));padding:1px 7px;border-radius:999px;vertical-align:middle;letter-spacing:.3px}
-/* per-answer Copy button */
-.smy-copyrow{display:flex;justify-content:flex-end;margin-top:9px}
-.smy-copy{display:inline-flex;align-items:center;gap:4px;border:1px solid color-mix(in srgb,var(--tone,var(--brand)) 26%,var(--line));background:var(--panel);color:var(--muted);cursor:pointer;font-family:var(--fh);font-weight:700;font-size:10px;padding:3px 9px;border-radius:7px;transition:color .12s,border-color .12s,background .12s}
-.smy-copy:hover{color:var(--ga);border-color:color-mix(in srgb,var(--ga) 40%,var(--line));background:color-mix(in srgb,var(--ga) 6%,var(--panel))}
-.smy-copy.done{color:var(--emerald);border-color:color-mix(in srgb,var(--emerald) 45%,var(--line))}
-.smy-copy svg{width:12px;height:12px}
+/* per-answer Copy — tiny icon pinned to the bubble's top-right corner */
+.smy-copy{position:absolute;top:5px;right:5px;width:22px;height:22px;display:grid;place-items:center;border:none;cursor:pointer;border-radius:6px;color:color-mix(in srgb,var(--tone,var(--brand)) 55%,var(--muted));background:color-mix(in srgb,var(--panel) 60%,transparent);opacity:.6;transition:opacity .12s,color .12s,background .12s}
+.smy-copy:hover{opacity:1;color:var(--ga);background:color-mix(in srgb,var(--tone,var(--brand)) 14%,var(--panel))}
+.smy-copy.done{color:var(--emerald);opacity:1}
+.smy-copy svg{width:13px;height:13px}
 .smy-confetti{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:60}
 .smy-confetti span{position:absolute;top:-24px;animation:smyFall 1.6s ease-in forwards}
 @keyframes smyFall{0%{transform:translateY(0) rotate(0);opacity:1}100%{transform:translateY(680px) rotate(360deg);opacity:0}}

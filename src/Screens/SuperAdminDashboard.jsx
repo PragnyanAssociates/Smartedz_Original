@@ -155,7 +155,7 @@ function DashboardShell() {
     }
 
     switch (activeTab) {
-      case 'overview':          return <Overview />;
+      case 'overview':          return <Overview onNavigate={setActiveTab} />;
       case 'manage-login':      return <ManageLogin />;
       case 'DailyExpenses':     return <DailyExpenses />;
       case 'FeeManagement':     return <FeeManagement />;

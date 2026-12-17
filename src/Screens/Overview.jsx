@@ -112,7 +112,7 @@ function studentOverallPct(dataset, userId) {
   return me ? { pct: me.percentage, exams } : { pct: null, exams };
 }
 
-export default function Overview() {
+export default function Overview({ onNavigate }) {
   const { user } = useAuth();
   const { can } = usePermissions();
 
@@ -237,6 +237,11 @@ export default function Overview() {
   const showNotes  = enabled.includes('notifications_panel');
   const cols       = Math.min(Math.max(kpiIds.length, 1), 6); // one row, 3–6 wide
 
+  // "View all →" targets — each shown only when the role can open that module.
+  const goPerf   = can('Performance', 'view')       ? () => onNavigate && onNavigate('Performance')        : null;
+  const goEvents = can('Academic Calendar', 'view') ? () => onNavigate && onNavigate('academic-calendar') : null;
+  const goNotes  = () => onNavigate && onNavigate('notifications'); // Notifications is always visible
+
   const renderKpi = (id) => {
     const c = cardById[id];
     if (c.render === 'live') return <LiveClassCard key={id} id={id} tt={bundle.tt} persona={persona} />;
@@ -288,9 +293,9 @@ export default function Overview() {
         </div>
       )}
 
-      {showPerf && <PerformanceAnalytics perf={bundle.perf} className="mb-6 lg:mb-8" />}
+      {showPerf && <PerformanceAnalytics perf={bundle.perf} onMore={goPerf} className="mb-6 lg:mb-8" />}
 
-      <PanelRow showEvents={showEvents} showNotes={showNotes} events={bundle.events} notes={bundle.notes} />
+      <PanelRow showEvents={showEvents} showNotes={showNotes} events={bundle.events} notes={bundle.notes} onMoreEvents={goEvents} onMoreNotes={goNotes} />
 
       {settingsOpen && (
         <OverviewSettingsModal instId={user.institutionId} roles={admin.roles || []} onClose={() => setSettingsOpen(false)} />
@@ -534,18 +539,28 @@ function LiveClassCard({ id, tt, persona }) {
   );
 }
 
-function PanelRow({ showEvents, showNotes, events, notes }) {
+function PanelRow({ showEvents, showNotes, events, notes, onMoreEvents, onMoreNotes }) {
   if (!showEvents && !showNotes) return null;
   return (
     <div className={`grid grid-cols-1 ${showEvents && showNotes ? 'lg:grid-cols-2' : ''} gap-6 lg:gap-8 items-start`}>
-      {showEvents && <EventsPanel events={events} />}
-      {showNotes && <NotificationsPanel notes={notes} />}
+      {showEvents && <EventsPanel events={events} onMore={onMoreEvents} />}
+      {showNotes && <NotificationsPanel notes={notes} onMore={onMoreNotes} />}
     </div>
   );
 }
 
+// Small "View all →" link used on each section header to jump to its module.
+function ViewMore({ onClick, label = 'View all' }) {
+  return (
+    <button onClick={onClick}
+      className="inline-flex items-center gap-1 text-[11px] font-semibold text-primary hover:text-primary/80 hover:gap-1.5 transition-all shrink-0 whitespace-nowrap">
+      {label} <span aria-hidden="true">→</span>
+    </button>
+  );
+}
+
 // ---- Performance Analytics (admin school-wide) --------------------
-function PerformanceAnalytics({ perf, className = '' }) {
+function PerformanceAnalytics({ perf, className = '', onMore }) {
   const [view, setView] = useState('performers');
   const performers = perf?.top_performers || [];
   const classes = perf?.top_classes || [];
@@ -559,7 +574,9 @@ function PerformanceAnalytics({ perf, className = '' }) {
         <div className="min-w-0">
           <h2 className="text-base font-semibold text-zinc-900 tracking-tight">Performance Analytics</h2>
           <p className="text-[13px] sm:text-sm text-zinc-500 mt-0.5">Visual breakdown of top achievers and overall Exam based class performance</p>
-          <p className="text-[11px] italic text-primary mt-1">For more details view the "Performance Reports" screen.</p>
+          {onMore
+            ? <button onClick={onMore} className="text-[11px] italic font-semibold text-primary hover:underline mt-1 inline-flex items-center gap-1">For more details view the "Performance Reports" screen <span aria-hidden="true">→</span></button>
+            : <p className="text-[11px] italic text-primary mt-1">For more details view the "Performance Reports" screen.</p>}
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 shrink-0">
           <div className="inline-flex items-center bg-zinc-100/80 p-1 rounded-md">
@@ -631,7 +648,7 @@ function Dot({ color, text }) {
 }
 
 // ---- Events panel --------------------------------------------------
-function EventsPanel({ events }) {
+function EventsPanel({ events, onMore }) {
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const upcoming = (events || [])
     .map(e => { const [y, m, d] = String(e.event_date).split('T')[0].split('-').map(Number); return { ...e, _date: new Date(y, m - 1, d) }; })
@@ -639,8 +656,9 @@ function EventsPanel({ events }) {
     .sort((a, b) => a._date - b._date).slice(0, 6);
   return (
     <div className="ring-1 ring-black/5 rounded-lg bg-white overflow-hidden">
-      <div className="px-5 py-4 border-b border-zinc-100 bg-zinc-50/50 flex items-center gap-2">
-        <CalendarDays className="size-4 text-primary shrink-0" /><h2 className="text-sm font-semibold text-zinc-800">Upcoming Events</h2>
+      <div className="px-5 py-4 border-b border-zinc-100 bg-zinc-50/50 flex items-center justify-between gap-2">
+        <span className="flex items-center gap-2 min-w-0"><CalendarDays className="size-4 text-primary shrink-0" /><h2 className="text-sm font-semibold text-zinc-800">Upcoming Events</h2></span>
+        {onMore && <ViewMore onClick={onMore} />}
       </div>
       {upcoming.length === 0 ? (
         <div className="p-8 text-center text-zinc-400 text-xs italic font-medium">No upcoming events scheduled.</div>
@@ -668,12 +686,13 @@ function EventsPanel({ events }) {
 }
 
 // ---- Notifications panel ------------------------------------------
-function NotificationsPanel({ notes }) {
+function NotificationsPanel({ notes, onMore }) {
   const recent = (notes || []).slice(0, 6);
   return (
     <div className="ring-1 ring-black/5 rounded-lg bg-white overflow-hidden">
-      <div className="px-5 py-4 border-b border-zinc-100 bg-zinc-50/50 flex items-center gap-2">
-        <Bell className="size-4 text-primary shrink-0" /><h2 className="text-sm font-semibold text-zinc-800">Recent Notifications</h2>
+      <div className="px-5 py-4 border-b border-zinc-100 bg-zinc-50/50 flex items-center justify-between gap-2">
+        <span className="flex items-center gap-2 min-w-0"><Bell className="size-4 text-primary shrink-0" /><h2 className="text-sm font-semibold text-zinc-800">Recent Notifications</h2></span>
+        {onMore && <ViewMore onClick={onMore} />}
       </div>
       {recent.length === 0 ? (
         <div className="p-8 text-center flex flex-col items-center"><Inbox className="size-8 text-zinc-300 mb-2" /><p className="text-zinc-400 text-xs italic font-medium">No notifications yet.</p></div>

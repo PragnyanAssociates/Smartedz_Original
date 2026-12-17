@@ -9442,7 +9442,10 @@ app.get('/api/admin/preadmissions/:instId', async (req, res) => {
         }
         const [records] = await db.query(`
             SELECT pa.*, ay.name AS academic_year_name,
-                   cu.name AS created_by_name, vu.name AS verified_by_name, uu.name AS updated_by_name
+                   cu.name AS created_by_name, vu.name AS verified_by_name, uu.name AS updated_by_name,
+                   DATE_FORMAT(CONVERT_TZ(pa.submission_date, '+00:00', '+05:30'), '%d %b %Y, %h:%i %p') AS submission_date_ist,
+                   DATE_FORMAT(CONVERT_TZ(pa.verified_at,     '+00:00', '+05:30'), '%d %b %Y, %h:%i %p') AS verified_at_ist,
+                   DATE_FORMAT(CONVERT_TZ(pa.updated_at,      '+00:00', '+05:30'), '%d %b %Y, %h:%i %p') AS updated_at_ist
               FROM pre_admissions pa
               LEFT JOIN academic_years ay ON ay.id = pa.academic_year_id
               LEFT JOIN users cu ON cu.id = pa.created_by
@@ -9717,7 +9720,10 @@ app.get('/api/admin/admissions/:instId', async (req, res) => {
         }
         const [records] = await db.query(`
             SELECT pa.*, ay.name AS academic_year_name,
-                   cu.name AS created_by_name, vu.name AS verified_by_name, uu.name AS updated_by_name
+                   cu.name AS created_by_name, vu.name AS verified_by_name, uu.name AS updated_by_name,
+                   DATE_FORMAT(CONVERT_TZ(pa.submission_date, '+00:00', '+05:30'), '%d %b %Y, %h:%i %p') AS submission_date_ist,
+                   DATE_FORMAT(CONVERT_TZ(pa.verified_at,     '+00:00', '+05:30'), '%d %b %Y, %h:%i %p') AS verified_at_ist,
+                   DATE_FORMAT(CONVERT_TZ(pa.updated_at,      '+00:00', '+05:30'), '%d %b %Y, %h:%i %p') AS updated_at_ist
               FROM pre_admissions pa
               LEFT JOIN academic_years ay ON ay.id = pa.academic_year_id
               LEFT JOIN users cu ON cu.id = pa.created_by
@@ -9819,6 +9825,92 @@ app.get('/api/admin/admissions/:instId/export', async (req, res) => {
         await wb.xlsx.write(res); res.end();
     } catch (error) {
         console.error('Admissions export failed:', error);
+        if (!res.headersSent) res.status(500).json({ message: "Failed to export." }); else res.end();
+    }
+});
+
+// --- 23.10 Export ALL applications (Pending + Approved + Rejected) ---
+//   Powers the single top "Download (Excel)" button: one workbook for the
+//   selected academic year across EVERY status, grouped by status.
+//   Query: ?academic_year_id=<id|all>   ?search=
+app.get('/api/admin/admissions/:instId/export-all', async (req, res) => {
+    const ExcelJS = require('exceljs');
+    const instId = req.auth.role === 'Developer' ? req.params.instId : req.auth.institutionId;
+    const roleName = req.auth.role;
+    const { search } = req.query;
+    const yearId = req.query.academic_year_id;
+    try {
+        const isSystemAdmin = (roleName === 'Super Admin' || roleName === 'Developer');
+        const [perms] = await db.execute(`
+            SELECT p.can_read FROM permissions p
+              JOIN roles r ON r.id = p.role_id
+             WHERE r.role_name = ? AND r.institutionId = ? AND p.module_name = 'PreAdmissions'`,
+            [roleName, instId]);
+        if (!(isSystemAdmin || (perms.length > 0 && perms[0].can_read)))
+            return res.status(403).json({ message: "You do not have permission." });
+
+        const whereClauses = ["pa.institutionId = ?", "pa.status IN ('Pending','Approved','Rejected')"];
+        const queryParams = [instId];
+        const yid = parseInt(yearId, 10);
+        const oneYear = yearId && yearId !== 'all' && !isNaN(yid);
+        if (oneYear) { whereClauses.push("pa.academic_year_id = ?"); queryParams.push(yid); }
+        if (search) {
+            whereClauses.push("(pa.student_name LIKE ? OR pa.admission_no LIKE ? OR pa.previous_institute LIKE ?)");
+            const t = `%${search}%`; queryParams.push(t, t, t);
+        }
+
+        const [rows] = await db.query(`
+            SELECT pa.*, COALESCE(ay.name, '—') AS yr_name,
+                   cu.name AS created_by_name, vu.name AS verified_by_name
+              FROM pre_admissions pa
+              LEFT JOIN academic_years ay ON ay.id = pa.academic_year_id
+              LEFT JOIN users cu ON cu.id = pa.created_by
+              LEFT JOIN users vu ON vu.id = pa.verified_by
+             WHERE ${whereClauses.join(' AND ')}
+             ORDER BY FIELD(pa.status, 'Pending', 'Approved', 'Rejected'), ay.startDate DESC, pa.student_name`, queryParams);
+
+        let scopeLabel = 'All Years';
+        if (oneYear) { const [y] = await db.execute('SELECT name FROM academic_years WHERE id = ?', [yid]); scopeLabel = y.length ? y[0].name : `Year ${yid}`; }
+
+        const [instRows] = await db.execute('SELECT name FROM institutions WHERE id = ?', [instId]);
+        const instName = instRows[0]?.name || 'Institution';
+        const dmy = (d) => { if (!d) return ''; const x = new Date(d); if (isNaN(x)) return ''; const p = n => String(n).padStart(2, '0'); return `${p(x.getDate())}/${p(x.getMonth() + 1)}/${x.getFullYear()}`; };
+        const ist = (d) => { if (!d) return ''; const x = new Date(d); if (isNaN(x)) return ''; return x.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }); };
+
+        const HEAD = ['S.No', 'Student Name', 'Admission No', 'Joining Grade', 'Status', 'Academic Year',
+            'DOB', 'Student Phone', 'Pen No', 'Aadhar No', 'Parent Name', 'Parent Phone',
+            'Previous Institute', 'Previous Grade', 'Joined Date', 'TC Number', 'Address',
+            'Created By', 'Decided By', 'Decided At'];
+        const NCOLS = HEAD.length;
+        const PRIMARY = 'FF3284C7', ACCENT = 'FFF29132';
+        const wb = new ExcelJS.Workbook(); wb.creator = 'SmartEdz'; wb.created = new Date();
+        const ws = wb.addWorksheet('All Applications');
+        ws.columns = [6, 24, 16, 14, 11, 16, 13, 15, 13, 15, 20, 15, 24, 14, 14, 14, 28, 18, 18, 18].map(w => ({ width: w }));
+        let r = 1;
+        const title = ws.addRow([`${instName} — All Applications (${scopeLabel})`]);
+        ws.mergeCells(r, 1, r, NCOLS); title.getCell(1).font = { bold: true, size: 14, color: { argb: 'FFFFFFFF' } }; title.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: ACCENT } }; title.height = 24; r++; ws.addRow([]); r++;
+        const sectionHead = (txt) => { const row = ws.addRow([txt]); ws.mergeCells(r, 1, r, NCOLS); const c = row.getCell(1); c.font = { bold: true, size: 12, color: { argb: 'FF1F2937' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8F1FA' } }; row.height = 20; r++; };
+        const colHead = () => { const row = ws.addRow(HEAD); row.eachCell(c => { c.font = { bold: true, size: 10, color: { argb: 'FFFFFFFF' } }; c.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: PRIMARY } }; }); row.height = 18; r++; };
+        const dataRow = (x, n) => { ws.addRow([n, x.student_name || '', x.admission_no || '', x.joining_grade || '', x.status || '', x.yr_name || '—', dmy(x.dob), x.phone_no || '', x.pen_no || '', x.aadhar_no || '', x.parent_name || '', x.parent_phone || '', x.previous_institute || '', x.previous_grade || '', dmy(x.school_joined_date), x.tc_number || '', x.address || '', x.created_by_name || '', x.verified_by_name || '', ist(x.verified_at)]); r++; };
+
+        if (rows.length === 0) {
+            const e = ws.addRow(['No applications found for this selection.']);
+            ws.mergeCells(r, 1, r, NCOLS); e.getCell(1).font = { italic: true, color: { argb: 'FF71717A' } };
+        } else {
+            let first = true;
+            for (const status of ['Pending', 'Approved', 'Rejected']) {
+                const group = rows.filter(z => z.status === status);
+                if (!group.length) continue;
+                if (!first) { ws.addRow([]); r++; } first = false;
+                sectionHead(`${status}  (${group.length})`); colHead();
+                group.forEach((x, i) => dataRow(x, i + 1));
+            }
+        }
+        res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        res.setHeader('Content-Disposition', `attachment; filename="Admissions_All_${oneYear ? scopeLabel.replace(/[^a-z0-9\-]/gi, '_') : 'AllYears'}.xlsx"`);
+        await wb.xlsx.write(res); res.end();
+    } catch (error) {
+        console.error('Admissions export-all failed:', error);
         if (!res.headersSent) res.status(500).json({ message: "Failed to export." }); else res.end();
     }
 });
