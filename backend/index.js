@@ -9924,6 +9924,29 @@ app.get('/api/admin/admissions/:instId/export-all', async (req, res) => {
 //   update/delete verify ownership.
 // =====================================================================
 
+// Migration (run once):
+//   ALTER TABLE study_materials ADD COLUMN files LONGTEXT NULL AFTER file_path;
+//
+// Materials can now carry MULTIPLE files, stored as a JSON array
+// [{ name, data }] in the `files` column (data = a base64 data URL). The old
+// single `file_path` column is kept for backward compatibility: rows saved
+// before this change surface as a one-item files array on read.
+function _smNormalizeFiles(row) {
+    let files = [];
+    if (row && row.files) {
+        try {
+            const parsed = typeof row.files === 'string' ? JSON.parse(row.files) : row.files;
+            if (Array.isArray(parsed)) {
+                files = parsed.filter(f => f && f.data).map(f => ({ name: f.name || row.title || 'file', data: f.data }));
+            }
+        } catch (_) { files = []; }
+    }
+    if (files.length === 0 && row && row.file_path) {
+        files = [{ name: row.title || 'file', data: row.file_path }];
+    }
+    return files;
+}
+
 // --- 24.1 List Materials (Admin/Teacher) ---
 app.get('/api/admin/study-materials/:instId', async (req, res) => {
     const instId = req.auth.role === 'Developer' ? req.params.instId : req.auth.institutionId;
@@ -9962,7 +9985,7 @@ app.get('/api/admin/study-materials/:instId', async (req, res) => {
         query += ` ORDER BY m.created_at DESC`;
 
         const [rows] = await db.execute(query, params);
-        res.json(rows);
+        res.json(rows.map(r => ({ ...r, files: _smNormalizeFiles(r) })));
     } catch (err) {
         res.status(500).json({ error: err.message });
     }
@@ -9985,7 +10008,7 @@ app.get('/api/admin/study-materials/student/:studentId', async (req, res) => {
               ORDER BY m.created_at DESC`,
             [u[0].institutionId, u[0].class_id || 0]
         );
-        res.json(rows);
+        res.json(rows.map(r => ({ ...r, files: _smNormalizeFiles(r) })));
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
@@ -9995,7 +10018,7 @@ app.post('/api/admin/study-materials', async (req, res) => {
     const uploaded_by = req.auth.userId;
     const {
         title, description, class_id, subject_id,
-        material_type, external_link, materialFile
+        material_type, external_link, materialFile, files
     } = req.body;
 
     try {
@@ -10006,13 +10029,19 @@ app.post('/api/admin/study-materials', async (req, res) => {
             }
         }
 
+        // Multiple files stored as JSON; a legacy single file is still accepted.
+        const filesJson = Array.isArray(files)
+            ? JSON.stringify(files.filter(f => f && f.data).map(f => ({ name: f.name || title || 'file', data: f.data })))
+            : null;
+        const legacyFilePath = (!Array.isArray(files) && materialFile) ? materialFile : null;
+
         const [result] = await db.execute(
             `INSERT INTO study_materials
-               (institutionId, title, description, class_id, subject_id, material_type, file_path, external_link, uploaded_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               (institutionId, title, description, class_id, subject_id, material_type, file_path, files, external_link, uploaded_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
                 institutionId, title, description || null, class_id, subject_id || null,
-                material_type || 'Notes', materialFile || null, external_link || null, uploaded_by
+                material_type || 'Notes', legacyFilePath, filesJson, external_link || null, uploaded_by
             ]
         );
 
@@ -10035,7 +10064,7 @@ app.post('/api/admin/study-materials', async (req, res) => {
 app.put('/api/admin/study-materials/:id', async (req, res) => {
     const {
         title, description, class_id, subject_id,
-        material_type, external_link, materialFile
+        material_type, external_link, materialFile, files
     } = req.body;
 
     try {
@@ -10058,7 +10087,13 @@ app.put('/api/admin/study-materials/:id', async (req, res) => {
             material_type || 'Notes', external_link || null
         ];
 
-        if (materialFile !== undefined) {
+        if (Array.isArray(files)) {
+            // Multi-file is the source of truth: store the JSON and clear the
+            // legacy single file_path so the two can't disagree.
+            updateQuery += `, files=?, file_path=?`;
+            params.push(JSON.stringify(files.filter(f => f && f.data).map(f => ({ name: f.name || title || 'file', data: f.data }))));
+            params.push(null);
+        } else if (materialFile !== undefined) {
             updateQuery += `, file_path=?`;
             params.push(materialFile || null);
         }

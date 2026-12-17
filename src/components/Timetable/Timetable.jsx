@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { usePermissions } from '../../Screens/PermissionsContext';
 import { API_BASE_URL } from '../../apiConfig';
-import { CalendarDays, Clock, LayoutGrid, Plus, Trash2, Save, Coffee, AlertCircle, ChevronDown, Users, Search, GraduationCap, CalendarRange, HelpCircle, X, ShieldCheck } from 'lucide-react';
+import { CalendarDays, Clock, LayoutGrid, Plus, Trash2, Save, Download, Coffee, AlertCircle, ChevronDown, Users, Search, GraduationCap, CalendarRange, HelpCircle, X, ShieldCheck } from 'lucide-react';
 
 // =====================================================================
 //  HOW THIS MODULE WORKS
@@ -270,7 +270,7 @@ function AdminTimetable({ user, canEdit, canDelete, isManager, fullAccess }) {
 
   const tabIds = tabs.map(t => t.id);
   const current = tabIds.includes(activeTab) ? activeTab : tabIds[0];
-  const tabProps = { data, fetchData, user, canEdit, ttAllowed };
+  const tabProps = { data, fetchData, user, canEdit, ttAllowed, yearName: activeYearName };
 
   return (
     <div className="w-full pt-3 lg:pt-4 pb-6 lg:pb-8 px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12">
@@ -578,9 +578,199 @@ function SetupTab({ data, fetchData, user, canEdit }) {
 }
 
 // =====================================================================
+//  TIMETABLE -> PNG  (board-ready image, drawn on a canvas — no library)
+//  The on-screen grid lives in a horizontal-scroll container with sticky
+//  columns, which screen-capture libraries handle badly. Instead we draw
+//  the whole timetable fresh onto a high-DPI canvas, so the saved image is
+//  crisp, complete and sized exactly to the grid — ready to print and
+//  stick on a classroom board.
+// =====================================================================
+function buildTimetableImage({ title, subtitle, days, periods, getCell }) {
+  // A4 LANDSCAPE at 300 DPI — the standard printable sheet (297mm x 210mm).
+  // The whole grid is laid out to FILL the page, so "Fit to page" prints
+  // edge-to-edge with only a small margin: big, sharp and board-ready.
+  const PAGE_W = 3508, PAGE_H = 2480;
+  const M = 110;                                  // page margin
+  const cols = Math.max(periods.length, 1);
+  const rows = Math.max(days.length, 1);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = PAGE_W;
+  canvas.height = PAGE_H;
+  const ctx = canvas.getContext('2d');
+  ctx.textBaseline = 'middle';
+
+  const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
+  const INK = '#111827', SUB = '#6b7280', FAINT = '#9ca3af';
+  const LINE = '#e5e7eb', HEADBG = '#f1f5f9', BRAND = '#3284c7';
+  const BREAK_BG = '#fffbeb', BREAK_INK = '#b45309';
+
+  const truncate = (text, maxW, font) => {
+    let t = String(text == null ? '' : text);
+    ctx.font = font;
+    if (!t || ctx.measureText(t).width <= maxW) return t;
+    while (t.length > 1 && ctx.measureText(t + '\u2026').width > maxW) t = t.slice(0, -1);
+    return t + '\u2026';
+  };
+  // Wrap to at most maxLines, truncating the last line if it still overflows.
+  const wrapLines = (text, maxW, font, maxLines) => {
+    let t = String(text == null ? '' : text).trim();
+    if (!t) return [];
+    ctx.font = font;
+    if (maxLines <= 1 || ctx.measureText(t).width <= maxW) return [truncate(t, maxW, font)];
+    const words = t.split(/\s+/);
+    const lines = [];
+    let cur = '';
+    for (const word of words) {
+      const test = cur ? cur + ' ' + word : word;
+      if (!cur || ctx.measureText(test).width <= maxW) { cur = test; }
+      else { lines.push(cur); cur = word; if (lines.length === maxLines) break; }
+    }
+    if (lines.length < maxLines && cur) lines.push(cur);
+    return lines.slice(0, maxLines).map(l => truncate(l, maxW, font));
+  };
+
+  // white page
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, PAGE_W, PAGE_H);
+
+  // --- layout bands ---
+  const TITLE_H = subtitle ? 150 : 110;
+  const FOOT_H = 70;
+  const HEAD_H = 160;
+  const tableTop = M + TITLE_H;
+  const tableW = PAGE_W - M * 2;
+  const tableBottom = PAGE_H - M - FOOT_H;
+  const DAY_W = Math.min(430, Math.max(300, Math.round(tableW * 0.12)));
+  const COL_W = (tableW - DAY_W) / cols;
+  const ROW_H = (tableBottom - tableTop - HEAD_H) / rows;
+  const x0 = M;
+  const colX = (i) => x0 + DAY_W + i * COL_W;
+  const CW = COL_W - 28;                          // usable text width in a cell
+  // Font scale: shrink a little when columns are narrow (many periods).
+  const k = Math.min(1, Math.max(0.72, COL_W / 300));
+  const px = (n) => Math.round(n * k);
+  const lh = (fs) => Math.round(fs * 1.26);
+
+  // --- title ---
+  ctx.textAlign = 'left';
+  ctx.fillStyle = INK;
+  ctx.font = `700 54px ${FONT}`;
+  ctx.fillText(truncate(title, tableW, `700 54px ${FONT}`), M, M + 32);
+  if (subtitle) {
+    ctx.fillStyle = SUB;
+    ctx.font = `500 30px ${FONT}`;
+    ctx.fillText(subtitle, M, M + 88);
+  }
+  ctx.fillStyle = BRAND;
+  ctx.fillRect(M, tableTop - 28, 120, 7);
+
+  // --- header ---
+  ctx.fillStyle = HEADBG;
+  ctx.fillRect(x0, tableTop, tableW, HEAD_H);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = SUB;
+  ctx.font = `700 26px ${FONT}`;
+  ctx.fillText('DAY / PERIOD', x0 + 28, tableTop + HEAD_H / 2);
+  periods.forEach((p, i) => {
+    const cx = colX(i) + COL_W / 2;
+    const nf = `700 ${px(28)}px ${FONT}`;
+    const nameLines = wrapLines((p.name || '').toUpperCase(), CW, nf, 2);
+    const timeStr = `${fmtTime(p.start_time)} - ${fmtTime(p.end_time)}`;
+    const nlh = lh(px(28));
+    const blockH = nameLines.length * nlh + 30;
+    let ty = tableTop + HEAD_H / 2 - blockH / 2 + nlh / 2;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = p.is_break ? BREAK_INK : '#334155';
+    ctx.font = nf;
+    nameLines.forEach(nl => { ctx.fillText(nl, cx, ty); ty += nlh; });
+    ctx.fillStyle = FAINT;
+    ctx.font = `500 22px ${FONT}`;
+    ctx.fillText(timeStr, cx, ty + 2);
+  });
+
+  // --- body ---
+  const bodyTop = tableTop + HEAD_H;
+  days.forEach((d, r) => {
+    const ry = bodyTop + r * ROW_H;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = INK;
+    ctx.font = `600 34px ${FONT}`;
+    ctx.fillText(truncate(d.day_name, DAY_W - 44, `600 34px ${FONT}`), x0 + 28, ry + ROW_H / 2);
+
+    periods.forEach((p, i) => {
+      const cx = colX(i);
+      const info = getCell(d, p) || {};
+      if (info.isBreak) {
+        ctx.fillStyle = BREAK_BG;
+        ctx.fillRect(cx, ry, COL_W, ROW_H);
+        ctx.fillStyle = BREAK_INK;
+        ctx.textAlign = 'center';
+        ctx.font = `600 ${px(30)}px ${FONT}`;
+        ctx.fillText('Break', cx + COL_W / 2, ry + ROW_H / 2);
+      } else if (info.line1 || info.line2 || info.room) {
+        const midX = cx + COL_W / 2;
+        const f1 = `700 ${px(32)}px ${FONT}`;
+        const f2 = `500 ${px(29)}px ${FONT}`;
+        const fr = `500 ${px(25)}px ${FONT}`;
+        const segs = [];
+        wrapLines(info.line1, CW, f1, 2).forEach(t => segs.push([f1, INK, t, lh(px(32))]));
+        wrapLines(info.line2, CW, f2, 1).forEach(t => segs.push([f2, SUB, t, lh(px(29))]));
+        if (info.room) wrapLines('Room ' + info.room, CW, fr, 1).forEach(t => segs.push([fr, FAINT, t, lh(px(25))]));
+        const totalH = segs.reduce((a, sg) => a + sg[3], 0);
+        let ty = ry + ROW_H / 2 - totalH / 2;
+        ctx.textAlign = 'center';
+        segs.forEach(([f, color, txt, h]) => {
+          ctx.font = f; ctx.fillStyle = color;
+          ctx.fillText(txt, midX, ty + h / 2);
+          ty += h;
+        });
+      } else {
+        ctx.fillStyle = '#d1d5db';
+        ctx.textAlign = 'center';
+        ctx.font = `500 34px ${FONT}`;
+        ctx.fillText('\u2014', cx + COL_W / 2, ry + ROW_H / 2);
+      }
+    });
+  });
+
+  // --- grid lines ---
+  const tableH = HEAD_H + rows * ROW_H;
+  ctx.strokeStyle = LINE;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let i = 0; i <= cols; i++) { const vx = x0 + DAY_W + i * COL_W; ctx.moveTo(vx, tableTop); ctx.lineTo(vx, tableTop + tableH); }
+  ctx.moveTo(x0, tableTop); ctx.lineTo(x0, tableTop + tableH);
+  for (let r = 0; r <= rows; r++) { const hy = bodyTop + r * ROW_H; ctx.moveTo(x0, hy); ctx.lineTo(x0 + tableW, hy); }
+  ctx.moveTo(x0, tableTop); ctx.lineTo(x0 + tableW, tableTop);
+  ctx.stroke();
+
+  // --- footer ---
+  ctx.fillStyle = FAINT;
+  ctx.textAlign = 'left';
+  ctx.font = `500 22px ${FONT}`;
+  ctx.fillText('Generated ' + fmtIST(new Date().toISOString()), M, tableBottom + 40);
+
+  return canvas;
+}
+
+function downloadTimetablePNG(opts, filename) {
+  try {
+    const canvas = buildTimetableImage(opts);
+    const a = document.createElement('a');
+    a.href = canvas.toDataURL('image/png');
+    a.download = filename;
+    document.body.appendChild(a); a.click(); a.remove();
+  } catch (e) {
+    console.error('[timetable image]', e);
+    alert('Could not generate the image. Please try again.');
+  }
+}
+
+// =====================================================================
 //  SUB-COMPONENT 2: GridTab — Class Timetable
 // =====================================================================
-function GridTab({ data, fetchData, user, canEdit, ttAllowed }) {
+function GridTab({ data, fetchData, user, canEdit, ttAllowed, yearName }) {
   const workingDays = useMemo(
     () => data.days.filter(d => d.is_working).sort((a, b) => a.day_index - b.day_index),
     [data.days]
@@ -618,6 +808,7 @@ function GridTab({ data, fetchData, user, canEdit, ttAllowed }) {
   }
 
   const [saving, setSaving] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   // Created/updated audit for the currently-selected class. "Updated by" is
   // shown only once a later save has moved updated_at past created_at.
@@ -689,6 +880,28 @@ function GridTab({ data, fetchData, user, canEdit, ttAllowed }) {
 
   const classLabel = (c) => `${c.className}${c.section ? ' - ' + c.section : ''}`;
 
+  const handleDownload = () => {
+    if (!selectedClassId) return;
+    const cls = data.classes.find(c => String(c.id) === String(selectedClassId));
+    const label = cls ? classLabel(cls) : 'Class';
+    setDownloading(true);
+    try {
+      downloadTimetablePNG({
+        title: `${label} \u2014 Timetable`,
+        subtitle: yearName ? `Academic Year: ${yearName}` : '',
+        days: workingDays,
+        periods: sortedPeriods,
+        getCell: (d, p) => {
+          if (p.is_break) return { isBreak: true };
+          const c = cells[`${d.id}-${p.id}`] || {};
+          const subj = data.subjects.find(s => String(s.id) === String(c.subject_id));
+          const tea  = data.teachers.find(t => String(t.id) === String(c.teacher_id));
+          return { line1: subj?.name || '', line2: tea?.name || '', room: c.room_no || '' };
+        }
+      }, `Timetable_${label}_${yearName || ''}.png`.replace(/[^a-z0-9._-]+/gi, '_'));
+    } finally { setDownloading(false); }
+  };
+
   if (workingDays.length === 0 || sortedPeriods.length === 0) {
     return (
       <div className="ring-1 ring-black/5 bg-white rounded-lg p-6 sm:p-10 text-center flex flex-col items-center">
@@ -752,12 +965,18 @@ function GridTab({ data, fetchData, user, canEdit, ttAllowed }) {
           )}
         </div>
 
-        {canEdit && (
-          <button onClick={handleSave} disabled={saving}
-            className="bg-primary text-white h-9 px-6 rounded-md text-xs font-medium hover:bg-primary/90 transition-colors flex items-center justify-center gap-1.5 w-full sm:w-auto shadow-sm">
-            <Save className="size-3.5 shrink-0" /> {saving ? 'Saving...' : 'Save Timetable'}
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          {canEdit && (
+            <button onClick={handleSave} disabled={saving}
+              className="bg-primary text-white h-9 px-6 rounded-md text-xs font-medium hover:bg-primary/90 transition-colors flex items-center justify-center gap-1.5 flex-1 sm:flex-none shadow-sm">
+              <Save className="size-3.5 shrink-0" /> {saving ? 'Saving...' : 'Save Timetable'}
+            </button>
+          )}
+          <button onClick={handleDownload} disabled={downloading}
+            className="bg-white text-zinc-700 border border-zinc-200 h-9 px-6 rounded-md text-xs font-medium hover:bg-zinc-50 hover:text-primary hover:border-primary/30 transition-colors flex items-center justify-center gap-1.5 flex-1 sm:flex-none shadow-sm">
+            <Download className="size-3.5 shrink-0" /> {downloading ? 'Preparing...' : 'Download'}
           </button>
-        )}
+        </div>
       </div>
 
       <div className="ring-1 ring-black/5 rounded-lg bg-white overflow-x-auto custom-scrollbar flex flex-col">
@@ -877,7 +1096,7 @@ function GridTab({ data, fetchData, user, canEdit, ttAllowed }) {
 // =====================================================================
 //  SUB-COMPONENT 3: TeachersTimetableTab — managers only
 // =====================================================================
-function TeachersTimetableTab({ data, fetchData, user, canEdit, ttAllowed }) {
+function TeachersTimetableTab({ data, fetchData, user, canEdit, ttAllowed, yearName }) {
   const workingDays = useMemo(
     () => data.days.filter(d => d.is_working).sort((a, b) => a.day_index - b.day_index),
     [data.days]
@@ -891,6 +1110,7 @@ function TeachersTimetableTab({ data, fetchData, user, canEdit, ttAllowed }) {
   const [search, setSearch] = useState('');
   const [selectedTeacherId, setSelectedTeacherId] = useState(teachers[0]?.id || '');
   const [saving, setSaving] = useState(false);
+  const [downloading, setDownloading] = useState(false);
 
   const visibleTeachers = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -1006,6 +1226,29 @@ function TeachersTimetableTab({ data, fetchData, user, canEdit, ttAllowed }) {
     setSaving(false);
   };
 
+  const handleDownload = () => {
+    if (!selectedTeacherId) return;
+    const tea = teachers.find(t => String(t.id) === String(selectedTeacherId));
+    const label = tea?.name || 'Teacher';
+    setDownloading(true);
+    try {
+      downloadTimetablePNG({
+        title: `${label} \u2014 Timetable`,
+        subtitle: yearName ? `Academic Year: ${yearName}` : '',
+        days: workingDays,
+        periods: sortedPeriods,
+        getCell: (d, p) => {
+          if (p.is_break) return { isBreak: true };
+          const c = cells[`${d.id}-${p.id}`] || {};
+          if (!c.class_id) return {};
+          const cls  = data.classes.find(x => String(x.id) === String(c.class_id));
+          const subj = data.subjects.find(s => String(s.id) === String(c.subject_id));
+          return { line1: cls ? classLabel(cls) : '', line2: subj?.name || '', room: c.room_no || '' };
+        }
+      }, `Timetable_${label}_${yearName || ''}.png`.replace(/[^a-z0-9._-]+/gi, '_'));
+    } finally { setDownloading(false); }
+  };
+
   if (workingDays.length === 0 || sortedPeriods.length === 0) {
     return (
       <div className="ring-1 ring-black/5 bg-white rounded-lg p-6 sm:p-10 text-center flex flex-col items-center">
@@ -1085,12 +1328,18 @@ function TeachersTimetableTab({ data, fetchData, user, canEdit, ttAllowed }) {
               {selectedTeacher?.email && <span className="ml-2 text-[10px] font-normal text-zinc-400">{selectedTeacher.email}</span>}
             </p>
           </div>
-          {canEdit && (
-            <button onClick={handleSave} disabled={saving}
-              className="bg-primary text-white h-9 px-6 rounded-md text-xs font-medium hover:bg-primary/90 transition-colors flex items-center justify-center gap-1.5 w-full sm:w-auto shadow-sm shrink-0">
-              <Save className="size-3.5 shrink-0" /> {saving ? 'Saving...' : 'Save Teacher Timetable'}
+          <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+            {canEdit && (
+              <button onClick={handleSave} disabled={saving}
+                className="bg-primary text-white h-9 px-6 rounded-md text-xs font-medium hover:bg-primary/90 transition-colors flex items-center justify-center gap-1.5 flex-1 sm:flex-none shadow-sm">
+                <Save className="size-3.5 shrink-0" /> {saving ? 'Saving...' : 'Save Teacher Timetable'}
+              </button>
+            )}
+            <button onClick={handleDownload} disabled={downloading}
+              className="bg-white text-zinc-700 border border-zinc-200 h-9 px-6 rounded-md text-xs font-medium hover:bg-zinc-50 hover:text-primary hover:border-primary/30 transition-colors flex items-center justify-center gap-1.5 flex-1 sm:flex-none shadow-sm">
+              <Download className="size-3.5 shrink-0" /> {downloading ? 'Preparing...' : 'Download'}
             </button>
-          )}
+          </div>
         </div>
 
         <div className="ring-1 ring-black/5 rounded-lg bg-white overflow-x-auto custom-scrollbar flex flex-col">

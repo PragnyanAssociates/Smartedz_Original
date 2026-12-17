@@ -4,7 +4,7 @@ import { API_BASE_URL } from '../../apiConfig';
 import {
   Video, PlayCircle, Plus, Edit, Trash2, X, Search,
   Loader2, Calendar as CalIcon, Clock, FileVideo, ChevronDown, Save, Link as LinkIcon,
-  HelpCircle, ShieldCheck
+  HelpCircle, ShieldCheck, LayoutGrid, List
 } from 'lucide-react';
 
 // Render a UTC datetime (Railway stores UTC) as IST for display. Handles
@@ -93,6 +93,12 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
   const [saving, setSaving] = useState(false);
   const [videoSource, setVideoSource] = useState('upload');
   const [selectedVideo, setSelectedVideo] = useState(null);
+  const [removeVideo, setRemoveVideo] = useState(false);
+  // Card is the default layout; the choice is remembered per browser.
+  const [viewMode, setViewMode] = useState(() => {
+    try { return localStorage.getItem('smartedz:ocView') || 'card'; } catch (_) { return 'card'; }
+  });
+  const setLayoutView = (m) => { setViewMode(m); try { localStorage.setItem('smartedz:ocView', m); } catch (_) {} };
   const [form, setForm] = useState({
     title: '', class_type: 'live', class_id: '', subject_id: '',
     teacher_id: '', date: '', time: '', period: '',
@@ -147,6 +153,7 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
       meet_link: '', topic: '', description: ''
     });
     setSelectedVideo(null);
+    setRemoveVideo(false);
     setVideoSource('upload');
     setIsModalOpen(true);
   };
@@ -161,6 +168,7 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
       meet_link: c.meet_link || '', topic: c.topic || '', description: c.description || ''
     });
     setSelectedVideo(null);
+    setRemoveVideo(false);
     if (c.class_type === 'recorded') { setVideoSource(c.has_video_data ? 'upload' : 'link'); }
     setIsModalOpen(true);
   };
@@ -180,7 +188,7 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
     }
     if (form.class_type === 'live' && !form.meet_link) return alert("Meeting link required.");
     if (form.class_type === 'recorded') {
-        if (videoSource === 'upload' && !selectedVideo && !editingItem?.has_video_data) return alert("Video file required.");
+        if (videoSource === 'upload' && !selectedVideo && (removeVideo || !editingItem?.has_video_data)) return alert("Video file required.");
         if (videoSource === 'link' && !form.meet_link) return alert("Video link required.");
     }
     setSaving(true);
@@ -195,7 +203,10 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
       if (form.class_type === 'live') { fd.append('meet_link', form.meet_link); }
       else if (form.class_type === 'recorded') {
         if (videoSource === 'link') { fd.append('meet_link', form.meet_link); fd.append('clear_video', 'true'); }
-        else if (videoSource === 'upload' && selectedVideo) { fd.append('videoFile', selectedVideo); }
+        else if (videoSource === 'upload') {
+          if (selectedVideo) fd.append('videoFile', selectedVideo);
+          else if (removeVideo) fd.append('clear_video', 'true');
+        }
       }
       const url = editingItem ? `${API_BASE_URL}/admin/online-classes/${editingItem.id}` : `${API_BASE_URL}/admin/online-classes`;
       const res = await fetch(url, { method: editingItem ? 'PUT' : 'POST', body: fd });
@@ -219,51 +230,68 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
   return (
     <div className="w-full py-6 lg:py-8 px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 space-y-4 sm:space-y-6 animate-in fade-in duration-300 flex flex-col flex-1 min-h-[calc(100vh-64px)]">
       
-      {/* Header and Controls */}
-      <header className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
+      {/* Header: title + guide */}
+      <header className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
         <div className="flex flex-col shrink-0">
           <h1 className="text-xl font-semibold text-zinc-900 tracking-tight flex items-center gap-2">
             <Video className="text-primary size-5" /> Online Classes
           </h1>
           <p className="text-sm text-zinc-500 mt-1 font-medium">Manage and join sessions.</p>
         </div>
+        <OnlineClassesHelp canEdit={canEdit} />
+      </header>
 
-        <div className="flex flex-wrap items-center justify-start xl:justify-end gap-3 w-full xl:w-auto">
-          {/* Class + Subject filters (apply to the current tab) */}
-          <div className="grid grid-cols-2 sm:flex sm:flex-row gap-3 w-full sm:w-auto">
-            <div className="relative w-full sm:w-36">
-              <select value={classFilter} onChange={e => setClassFilter(e.target.value)}
-                className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
-                <option value="">All Classes</option>
-                {dbClasses.map(c => <option key={c.id} value={String(c.id)}>{classLabel(c)}</option>)}
-              </select>
-              <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            </div>
-            <div className="relative w-full sm:w-36">
-              <select value={subjectFilter} onChange={e => setSubjectFilter(e.target.value)}
-                className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
-                <option value="">All Subjects</option>
-                {dbSubjects.map(s => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
-              </select>
-              <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            </div>
-          </div>
-          
-          <div className="relative w-full sm:flex-1 lg:w-56 lg:flex-none shrink-0">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 size-4" />
-            <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search classes..." className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-9 pr-4 text-sm outline-none focus:ring-2 focus:ring-primary/20 shadow-sm" />
-          </div>
+      {/* Controls row — moved under the heading, like the other screens */}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+        <div className="relative w-full sm:w-64 shrink-0">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 size-4" />
+          <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search classes..."
+            className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-9 pr-4 text-sm outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors placeholder:text-zinc-400" />
+        </div>
 
-          <div className="flex items-center gap-3 w-full sm:w-auto">
-            <OnlineClassesHelp canEdit={canEdit} />
-            {canEdit && (
-              <button onClick={openCreate} className="h-9 px-4 bg-primary hover:bg-primary/90 text-white rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm shrink-0 w-full sm:w-auto">
-                <Plus className="size-3.5" /> Schedule Class
-              </button>
-            )}
+        {/* Class + Subject filters (apply to the current tab) */}
+        <div className="grid grid-cols-2 sm:flex sm:flex-row gap-3 w-full sm:w-auto">
+          <div className="relative w-full sm:w-40">
+            <select value={classFilter} onChange={e => setClassFilter(e.target.value)}
+              className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+              <option value="">All Classes</option>
+              {dbClasses.map(c => <option key={c.id} value={String(c.id)}>{classLabel(c)}</option>)}
+            </select>
+            <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
+          <div className="relative w-full sm:w-40">
+            <select value={subjectFilter} onChange={e => setSubjectFilter(e.target.value)}
+              className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+              <option value="">All Subjects</option>
+              {dbSubjects.map(s => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
+            </select>
+            <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
         </div>
-      </header>
+
+        <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
+          {/* Card / List view toggle — card is the default */}
+          <div className="flex items-center gap-1 bg-zinc-100/80 p-1 rounded-md shrink-0">
+            <button onClick={() => setLayoutView('card')} title="Card view"
+              className={`size-7 flex items-center justify-center rounded transition-colors ${
+                viewMode === 'card' ? 'bg-white text-primary shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
+              }`}>
+              <LayoutGrid className="size-4" />
+            </button>
+            <button onClick={() => setLayoutView('list')} title="List view"
+              className={`size-7 flex items-center justify-center rounded transition-colors ${
+                viewMode === 'list' ? 'bg-white text-primary shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
+              }`}>
+              <List className="size-4" />
+            </button>
+          </div>
+          {canEdit && (
+            <button onClick={openCreate} className="h-9 px-4 bg-primary hover:bg-primary/90 text-white rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm shrink-0 flex-1 sm:flex-none">
+              <Plus className="size-3.5" /> Schedule Class
+            </button>
+          )}
+        </div>
+      </div>
 
       {/* Segmented Tabs Component styled consistently with the rest of the app */}
       <div className="flex flex-wrap items-center gap-2 border-b border-zinc-200 pb-4">
@@ -283,6 +311,60 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
         ) : filtered.length === 0 ? (
           <div className="bg-white p-12 rounded-lg ring-1 ring-black/5 border-dashed text-center flex flex-col items-center">
             <Video className="size-10 text-zinc-300 mb-3" /><p className="text-zinc-500 text-sm font-medium">{hasActiveFilter ? `No ${view} classes match your filters.` : `No ${view} classes found.`}</p>
+          </div>
+        ) : viewMode === 'card' ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
+            {filtered.map(c => {
+              const dt = new Date(c.class_datetime);
+              const isLive = c.class_type === 'live';
+              const isExpired = isLive && (dt < new Date());
+              const isJoinable = !isExpired;
+              return (
+                <div key={c.id} className="group bg-white rounded-lg ring-1 ring-black/5 shadow-sm flex flex-col hover:ring-primary/30 hover:shadow-md transition-all relative p-4">
+                  {(canEdit || canDelete) && (
+                    <div className="absolute top-3 right-3 flex gap-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity z-10">
+                      {canEdit && <button onClick={() => openEdit(c)} title="Edit" className="size-7 bg-white hover:bg-zinc-50 text-zinc-500 hover:text-primary rounded-md shadow-sm ring-1 ring-black/5 flex items-center justify-center transition-colors"><Edit className="size-3.5" /></button>}
+                      {canDelete && <button onClick={() => handleDelete(c.id)} title="Delete" className="size-7 bg-white hover:bg-zinc-50 text-zinc-500 hover:text-red-600 rounded-md shadow-sm ring-1 ring-black/5 flex items-center justify-center transition-colors"><Trash2 className="size-3.5" /></button>}
+                    </div>
+                  )}
+
+                  <div className="flex items-start gap-3 pr-16">
+                    <div className={`size-10 rounded-lg flex items-center justify-center shrink-0 ring-1 ring-inset ${isLive ? 'bg-emerald-50 text-emerald-600 ring-emerald-600/20' : 'bg-primary/10 text-primary ring-primary/20'}`}>
+                      {isLive ? <Video className="size-5" /> : <PlayCircle className="size-5" />}
+                    </div>
+                    <div className="min-w-0 pt-0.5">
+                      <h3 className="font-semibold text-zinc-900 text-sm leading-tight line-clamp-2">{c.title}</h3>
+                      {c.topic && <span className="inline-block text-[10px] font-semibold text-primary uppercase tracking-wider mt-1 bg-primary/5 ring-1 ring-primary/20 px-2 py-0.5 rounded">{c.topic}</span>}
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex items-center gap-2 text-xs font-medium text-zinc-600">
+                    <span className="text-primary font-semibold">{dt.toLocaleDateString()}</span>
+                    <span className="inline-flex items-center gap-1 text-zinc-500"><Clock className="size-3" />{dt.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>
+                    {isExpired && <span className="text-[10px] font-bold text-red-500 uppercase tracking-tight">Expired</span>}
+                  </div>
+
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider bg-zinc-100 text-zinc-600 px-2 py-1 rounded">{c.subject_name}</span>
+                    <span className="text-[10px] font-semibold uppercase tracking-wider bg-zinc-100 text-zinc-600 px-2 py-1 rounded">{c.className ? classLabel(c) : 'All Classes'}</span>
+                  </div>
+
+                  <div className="mt-2 space-y-0.5 text-[11px] text-zinc-500">
+                    <div className="break-words"><span className="font-semibold text-zinc-600">Teacher:</span> {c.teacher_name}</div>
+                    {c.created_by_name && (
+                      <div className="break-words"><span className="font-semibold text-zinc-600">By</span> {c.created_by_name}{c.created_at ? ` \u00b7 ${fmtIST(c.created_at)}` : ''}</div>
+                    )}
+                  </div>
+
+                  <div className="mt-auto pt-4">
+                    <button disabled={!isJoinable} onClick={() => handleJoinOrWatch(c)}
+                      className={`w-full h-9 rounded-md font-semibold text-xs text-white transition-colors flex items-center justify-center gap-1.5 shadow-sm ${!isJoinable ? 'bg-zinc-300 text-zinc-500 cursor-not-allowed opacity-60' : isLive ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-primary hover:bg-primary/90'}`}>
+                      {isLive ? <><Video className="size-3.5" /> Join</> : <><PlayCircle className="size-3.5" /> Watch</>}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         ) : (
           <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-x-auto custom-scrollbar">
@@ -383,7 +465,29 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
                       <button type="button" onClick={() => setVideoSource('link')} className={`px-4 py-1.5 rounded text-[11px] font-semibold transition-colors flex items-center gap-1.5 ${videoSource === 'link' ? 'bg-white shadow-sm text-zinc-900' : 'text-zinc-500'}`}><LinkIcon className="size-3.5" /> External Link</button>
                     </div>
                     <div className="mt-2">
-                      {videoSource === 'upload' ? <div><input type="file" accept="video/*" onChange={e => setSelectedVideo(e.target.files[0])} className="block w-full text-sm text-zinc-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-zinc-100 cursor-pointer border border-zinc-200 rounded-md bg-white h-9 leading-9" />{editingItem?.has_video_data && !selectedVideo && <p className="text-xs text-emerald-600 font-medium mt-1.5">Video stored in DB. Select file to replace.</p>}</div> : <Field label="Video Link URL" type="url" required={videoSource === 'link'} placeholder="https://youtube.com/..." value={form.meet_link} onChange={v => setForm({...form, meet_link: v})} />}
+                      {videoSource === 'upload' ? (
+                        <div className="space-y-2">
+                          <input type="file" accept="video/*" onChange={e => { setSelectedVideo(e.target.files[0]); setRemoveVideo(false); }}
+                            className="block w-full text-sm text-zinc-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-zinc-100 cursor-pointer border border-zinc-200 rounded-md bg-white h-9 leading-9" />
+                          {selectedVideo && (
+                            <div className="flex items-center justify-between gap-2 bg-primary/5 ring-1 ring-primary/20 rounded-md px-2.5 py-1.5 text-xs font-medium text-primary">
+                              <span className="truncate flex-1">{selectedVideo.name}</span>
+                              <button type="button" onClick={() => setSelectedVideo(null)} className="hover:text-red-500 shrink-0"><X className="size-3.5" /></button>
+                            </div>
+                          )}
+                          {editingItem?.has_video_data && !selectedVideo && !removeVideo && (
+                            <div className="flex items-center justify-between gap-2 bg-emerald-50 ring-1 ring-emerald-200 rounded-md px-2.5 py-1.5">
+                              <span className="text-xs text-emerald-700 font-medium truncate flex-1">A video is attached. Choose a file to replace it.</span>
+                              <button type="button" onClick={() => setRemoveVideo(true)} className="text-xs font-semibold text-red-600 hover:text-red-700 shrink-0 inline-flex items-center gap-1"><Trash2 className="size-3.5" /> Remove</button>
+                            </div>
+                          )}
+                          {removeVideo && !selectedVideo && (
+                            <p className="text-xs text-amber-600 font-medium">The current video will be removed on save. Upload a new file, or switch to External Link.</p>
+                          )}
+                        </div>
+                      ) : (
+                        <Field label="Video Link URL" type="url" required={videoSource === 'link'} placeholder="https://youtube.com/..." value={form.meet_link} onChange={v => setForm({...form, meet_link: v})} />
+                      )}
                     </div>
                   </div>
                 )}

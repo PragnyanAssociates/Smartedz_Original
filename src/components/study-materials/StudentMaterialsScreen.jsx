@@ -5,7 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { 
   FolderOpen, Download, ExternalLink, FlaskConical, Calculator, 
   BookOpen, Languages, Activity, Book, Search, Loader2, Eye, User, Clock,
-  X, Info
+  X, Info, FileText
 } from 'lucide-react';
 
 // Render a UTC timestamp (Railway stores UTC) as IST for display.
@@ -80,8 +80,8 @@ const fileKind = (filePath) => {
   return 'other';
 };
 
-const fileUrlOf = (item) =>
-  isDataUrl(item.file_path) ? item.file_path : `${SERVER_URL.replace('/api', '')}${item.file_path}`;
+// data = a base64 data URL OR a server path string.
+const urlOf = (data) => isDataUrl(data) ? data : `${SERVER_URL.replace('/api', '')}${data}`;
 
 // Absolute URL, so an online Office viewer has something it can fetch.
 const absoluteUrl = (u) => {
@@ -99,23 +99,33 @@ const isReachableOnline = (u) =>
   !/^https?:\/\/(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(u);
 
 // Office files can only be previewed when they sit on a public URL.
-const canPreviewFile = (item) => {
-  const kind = fileKind(item.file_path);
+const canPreviewPath = (data) => {
+  const kind = fileKind(data);
   if (kind === 'none') return false;
-  if (kind === 'office') return !isDataUrl(item.file_path) && isReachableOnline(absoluteUrl(fileUrlOf(item)));
+  if (kind === 'office') return !isDataUrl(data) && isReachableOnline(absoluteUrl(urlOf(data)));
   return kind !== 'other';
 };
 
-const downloadMaterialFile = (item) => {
-  const url = fileUrlOf(item);
-  if (isDataUrl(item.file_path)) {
+// Normalise a material to an array of { name, data } files (handles the
+// legacy single file_path too).
+const materialFiles = (item) => {
+  const arr = Array.isArray(item.files) ? item.files : [];
+  const out = arr.filter(f => f && f.data).map(f => ({ name: f.name || item.title || 'file', data: f.data }));
+  if (out.length) return out;
+  if (item.file_path) return [{ name: item.title || 'file', data: item.file_path }];
+  return [];
+};
+
+const downloadOneFile = (name, data) => {
+  const url = urlOf(data);
+  if (isDataUrl(data)) {
     fetch(url)
       .then(res => res.blob())
       .then(blob => {
         const blobUrl = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = blobUrl;
-        link.setAttribute('download', item.title || 'download');
+        link.setAttribute('download', name || 'download');
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -125,30 +135,28 @@ const downloadMaterialFile = (item) => {
   } else {
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', item.title || 'download');
+    link.setAttribute('download', name || 'download');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   }
 };
 
-const viewMaterialFile = (item) => {
-  const kind = fileKind(item.file_path);
-  const raw = fileUrlOf(item);
+const viewOneFile = (name, data) => {
+  const kind = fileKind(data);
+  const raw = urlOf(data);
 
-  // Word / PowerPoint / Excel need an online viewer, which needs a public
-  // URL. Anything else we can open directly.
   if (kind === 'office') {
     const abs = absoluteUrl(raw);
-    if (!isDataUrl(item.file_path) && isReachableOnline(abs)) {
+    if (!isDataUrl(data) && isReachableOnline(abs)) {
       window.open(`https://view.officeapps.live.com/op/view.aspx?src=${encodeURIComponent(abs)}`, '_blank');
       return;
     }
-    downloadMaterialFile(item);
+    downloadOneFile(name, data);
     return;
   }
 
-  if (isDataUrl(item.file_path)) {
+  if (isDataUrl(data)) {
     const win = window.open('', '_blank');
     if (!win) return;
     win.document.body.innerHTML = '<div style="font-family: sans-serif; padding: 20px; text-align: center;">Loading document...</div>';
@@ -227,7 +235,7 @@ export default function StudentMaterialsScreen() {
             {filteredMaterials.map((item) => {
               const Icon = getSubjectIcon(item.subject_name);
               const aesthetics = getSubjectAesthetics(item.subject_name);
-              const hasFile = !!item.file_path;
+              const fileCount = materialFiles(item).length;
               const hasLink = !!item.external_link;
 
               return (
@@ -282,8 +290,8 @@ export default function StudentMaterialsScreen() {
                       <FolderOpen className="size-3.5" /> Open
                     </button>
                     <p className="text-[10px] font-medium text-zinc-400 text-center">
-                      {hasFile && hasLink ? 'File and link attached'
-                        : hasFile ? 'File attached'
+                      {fileCount > 0 && hasLink ? `${fileCount} file${fileCount > 1 ? 's' : ''} + link`
+                        : fileCount > 0 ? `${fileCount} file${fileCount > 1 ? 's' : ''} attached`
                         : hasLink ? 'Link attached'
                         : 'Details only'}
                     </p>
@@ -310,11 +318,8 @@ export default function StudentMaterialsScreen() {
 function MaterialViewerModal({ item, onClose }) {
   const Icon = getSubjectIcon(item.subject_name);
   const aesthetics = getSubjectAesthetics(item.subject_name);
-  const hasFile = !!item.file_path;
+  const files = materialFiles(item);
   const hasLink = !!item.external_link;
-  const kind = fileKind(item.file_path);
-  const previewable = hasFile && canPreviewFile(item);
-  const isOffice = kind === 'office';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/50 backdrop-blur-sm p-4" onClick={onClose}>
@@ -363,26 +368,40 @@ function MaterialViewerModal({ item, onClose }) {
             </div>
           )}
 
-          <div className="border-t border-zinc-100 pt-4 space-y-2">
+          <div className="border-t border-zinc-100 pt-4 space-y-3">
             <p className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Open this material</p>
 
-            {!hasFile && !hasLink && (
+            {files.length === 0 && !hasLink && (
               <p className="text-xs text-zinc-400 italic">No file or link was attached to this material.</p>
             )}
 
-            {hasFile && previewable && (
-              <button onClick={() => viewMaterialFile(item)}
-                className="w-full h-10 bg-white hover:bg-zinc-50 text-zinc-700 font-semibold text-xs rounded-md flex justify-center items-center gap-1.5 ring-1 ring-inset ring-zinc-200 shadow-sm transition-colors">
-                <Eye className="size-3.5" /> View file
-              </button>
-            )}
-
-            {hasFile && (
-              <button onClick={() => downloadMaterialFile(item)}
-                className="w-full h-10 bg-primary hover:bg-primary/90 text-white font-semibold text-xs rounded-md flex justify-center items-center gap-1.5 shadow-sm transition-colors">
-                <Download className="size-3.5" /> Download file
-              </button>
-            )}
+            {files.map((f, i) => {
+              const canPrev = canPreviewPath(f.data);
+              const office = fileKind(f.data) === 'office';
+              return (
+                <div key={i} className="rounded-md ring-1 ring-inset ring-zinc-200 bg-white p-2.5 space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-zinc-700 min-w-0">
+                    <FileText className="size-3.5 text-primary shrink-0" />
+                    <span className="truncate">{f.name}</span>
+                  </div>
+                  <div className="flex gap-2">
+                    {canPrev && (
+                      <button onClick={() => viewOneFile(f.name, f.data)}
+                        className="flex-1 h-9 bg-white hover:bg-zinc-50 text-zinc-700 font-semibold text-xs rounded-md flex justify-center items-center gap-1.5 ring-1 ring-inset ring-zinc-200 shadow-sm transition-colors">
+                        <Eye className="size-3.5" /> View
+                      </button>
+                    )}
+                    <button onClick={() => downloadOneFile(f.name, f.data)}
+                      className="flex-1 h-9 bg-primary hover:bg-primary/90 text-white font-semibold text-xs rounded-md flex justify-center items-center gap-1.5 shadow-sm transition-colors">
+                      <Download className="size-3.5" /> Download
+                    </button>
+                  </div>
+                  {office && !canPrev && (
+                    <p className="text-[10px] text-zinc-400 leading-relaxed">Word, PowerPoint and Excel download and open in Office on your device.</p>
+                  )}
+                </div>
+              );
+            })}
 
             {hasLink && (
               <button onClick={() => window.open(item.external_link, '_blank', 'noopener')}
@@ -393,15 +412,6 @@ function MaterialViewerModal({ item, onClose }) {
 
             {hasLink && (
               <p className="text-[10px] text-zinc-400 break-all px-1">{item.external_link}</p>
-            )}
-
-            {hasFile && isOffice && !previewable && (
-              <div className="rounded-md bg-blue-50/60 ring-1 ring-blue-100 p-3 flex gap-2">
-                <Info className="size-4 text-blue-500 shrink-0 mt-0.5" />
-                <p className="text-[11px] text-blue-800 leading-relaxed">
-                  Word, PowerPoint and Excel files can't be previewed in the browser from here. Download it and it will open in Office on your device.
-                </p>
-              </div>
             )}
           </div>
         </div>

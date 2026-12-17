@@ -6,7 +6,7 @@ import {
   Folder, FolderOpen, Edit, Trash2, Download, ExternalLink, Plus,
   Search, X, FileText, Video, MonitorPlay, FileSpreadsheet, Link,
   Loader2, ChevronDown, BookOpen, Save, Eye, User, Clock,
-  HelpCircle, ShieldCheck, Info
+  HelpCircle, ShieldCheck, Info, Paperclip, LayoutGrid, List
 } from 'lucide-react';
 
 // Render a UTC timestamp (Railway stores UTC) as IST for display.
@@ -73,8 +73,8 @@ const fileKind = (filePath) => {
   return 'other';
 };
 
-const fileUrlOf = (item) =>
-  isDataUrl(item.file_path) ? item.file_path : `${SERVER_URL.replace('/api', '')}${item.file_path}`;
+// data = a base64 data URL OR a server path string.
+const urlOf = (data) => isDataUrl(data) ? data : `${SERVER_URL.replace('/api', '')}${data}`;
 
 // Absolute URL, so an online Office viewer has something it can fetch.
 const absoluteUrl = (u) => {
@@ -92,23 +92,33 @@ const isReachableOnline = (u) =>
   !/^https?:\/\/(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/i.test(u);
 
 // Office files can only be previewed when they sit on a public URL.
-const canPreviewFile = (item) => {
-  const kind = fileKind(item.file_path);
+const canPreviewPath = (data) => {
+  const kind = fileKind(data);
   if (kind === 'none') return false;
-  if (kind === 'office') return !isDataUrl(item.file_path) && isReachableOnline(absoluteUrl(fileUrlOf(item)));
+  if (kind === 'office') return !isDataUrl(data) && isReachableOnline(absoluteUrl(urlOf(data)));
   return kind !== 'other';
 };
 
-const downloadMaterialFile = (item) => {
-  const url = fileUrlOf(item);
-  if (isDataUrl(item.file_path)) {
+// Normalise a material to an array of { name, data } files (handles the
+// legacy single file_path too).
+const materialFiles = (item) => {
+  const arr = Array.isArray(item.files) ? item.files : [];
+  const out = arr.filter(f => f && f.data).map(f => ({ name: f.name || item.title || 'file', data: f.data }));
+  if (out.length) return out;
+  if (item.file_path) return [{ name: item.title || 'file', data: item.file_path }];
+  return [];
+};
+
+const downloadOneFile = (name, data) => {
+  const url = urlOf(data);
+  if (isDataUrl(data)) {
     fetch(url)
       .then(res => res.blob())
       .then(blob => {
         const blobUrl = URL.createObjectURL(blob);
         const link = document.createElement('a');
         link.href = blobUrl;
-        link.setAttribute('download', item.title || 'download');
+        link.setAttribute('download', name || 'download');
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
@@ -118,30 +128,28 @@ const downloadMaterialFile = (item) => {
   } else {
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', item.title || 'download');
+    link.setAttribute('download', name || 'download');
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
   }
 };
 
-const viewMaterialFile = (item) => {
-  const kind = fileKind(item.file_path);
-  const raw = fileUrlOf(item);
+const viewOneFile = (name, data) => {
+  const kind = fileKind(data);
+  const raw = urlOf(data);
 
-  // Word / PowerPoint / Excel need an online viewer, which needs a public
-  // URL. Anything else we can open directly.
   if (kind === 'office') {
     const abs = absoluteUrl(raw);
-    if (!isDataUrl(item.file_path) && isReachableOnline(abs)) {
+    if (!isDataUrl(data) && isReachableOnline(abs)) {
       window.open(`https://view.officeapps.live.com/op/view.aspx?src=${encodeURIComponent(abs)}`, '_blank');
       return;
     }
-    downloadMaterialFile(item);
+    downloadOneFile(name, data);
     return;
   }
 
-  if (isDataUrl(item.file_path)) {
+  if (isDataUrl(data)) {
     const win = window.open('', '_blank');
     if (!win) return;
     win.document.body.innerHTML = '<div style="font-family: sans-serif; padding: 20px; text-align: center;">Loading document...</div>';
@@ -170,6 +178,12 @@ export default function TeacherAdminMaterialsScreen() {
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [editingMaterial, setEditingMaterial] = useState(null);
   const [viewingMaterial, setViewingMaterial] = useState(null);
+
+  // Card is the default layout; the choice is remembered per browser.
+  const [viewMode, setViewMode] = useState(() => {
+    try { return localStorage.getItem('smartedz:smView') || 'card'; } catch (_) { return 'card'; }
+  });
+  const setView = (m) => { setViewMode(m); try { localStorage.setItem('smartedz:smView', m); } catch (_) {} };
   
   // List filters (client-side, over the already-loaded materials). '' = All.
   const [classFilter, setClassFilter] = useState("");
@@ -272,11 +286,28 @@ export default function TeacherAdminMaterialsScreen() {
           </div>
         </div>
 
-        {(canEdit || isAdmin) && (
-          <button onClick={() => openModal()} className="h-9 px-4 bg-primary hover:bg-primary/90 text-white rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-colors w-full sm:w-auto shrink-0 sm:ml-auto">
-            <Plus className="size-3.5" /> Add Material
-          </button>
-        )}
+        <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
+          {/* Card / List view toggle — card is the default */}
+          <div className="flex items-center gap-1 bg-zinc-100/80 p-1 rounded-md shrink-0">
+            <button onClick={() => setView('card')} title="Card view"
+              className={`size-7 flex items-center justify-center rounded transition-colors ${
+                viewMode === 'card' ? 'bg-white text-primary shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
+              }`}>
+              <LayoutGrid className="size-4" />
+            </button>
+            <button onClick={() => setView('list')} title="List view"
+              className={`size-7 flex items-center justify-center rounded transition-colors ${
+                viewMode === 'list' ? 'bg-white text-primary shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
+              }`}>
+              <List className="size-4" />
+            </button>
+          </div>
+          {(canEdit || isAdmin) && (
+            <button onClick={() => openModal()} className="h-9 px-4 bg-primary hover:bg-primary/90 text-white rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-colors flex-1 sm:flex-none shrink-0">
+              <Plus className="size-3.5" /> Add Material
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="flex-1">
@@ -289,11 +320,11 @@ export default function TeacherAdminMaterialsScreen() {
             <Folder className="size-10 text-zinc-300 mb-3" />
             <p className="text-zinc-500 text-sm font-medium">{hasActiveFilter ? 'No materials match your filters.' : 'No materials uploaded yet.'}</p>
           </div>
-        ) : (
+        ) : viewMode === 'card' ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
             {filteredMaterials.map((item) => {
               const aesthetics = getCardAesthetics(item.material_type);
-              const hasFile = !!item.file_path;
+              const fileCount = materialFiles(item).length;
               const hasLink = !!item.external_link;
 
               return (
@@ -364,8 +395,8 @@ export default function TeacherAdminMaterialsScreen() {
                         <FolderOpen className="size-3.5" /> Open
                       </button>
                       <p className="text-[10px] font-medium text-zinc-400 text-center">
-                        {hasFile && hasLink ? 'File and link attached'
-                          : hasFile ? 'File attached'
+                        {fileCount > 0 && hasLink ? `${fileCount} file${fileCount > 1 ? 's' : ''} + link`
+                          : fileCount > 0 ? `${fileCount} file${fileCount > 1 ? 's' : ''} attached`
                           : hasLink ? 'Link attached'
                           : 'Details only'}
                       </p>
@@ -374,6 +405,77 @@ export default function TeacherAdminMaterialsScreen() {
                 </div>
               );
             })}
+          </div>
+        ) : (
+          <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-x-auto custom-scrollbar">
+            <table className="w-full text-left border-collapse min-w-[820px]">
+              <thead className="bg-zinc-50/80">
+                <tr>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100">Material</th>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100">Type</th>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100">Class / Subject</th>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100">Uploaded By</th>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100">Attached</th>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {filteredMaterials.map((item) => {
+                  const aesthetics = getCardAesthetics(item.material_type);
+                  const fileCount = materialFiles(item).length;
+                  const hasLink = !!item.external_link;
+                  return (
+                    <tr key={item.id} className="hover:bg-zinc-50/60 transition-colors group">
+                      <td className="px-5 py-4">
+                        <div className="flex items-center gap-3">
+                          <div className={`size-9 rounded-lg flex items-center justify-center shrink-0 ring-1 ring-inset ${aesthetics.bg}`}>
+                            {aesthetics.icon}
+                          </div>
+                          <div className="font-semibold text-zinc-900 text-sm break-words">{item.title}</div>
+                        </div>
+                      </td>
+                      <td className="px-5 py-4 text-xs font-medium text-zinc-600 whitespace-nowrap">{item.material_type}</td>
+                      <td className="px-5 py-4 text-xs font-medium text-zinc-600">
+                        <div>{item.className}{item.section ? ` ${item.section}` : ''}</div>
+                        {item.subject_name && <div className="text-[11px] text-zinc-400 mt-0.5">{item.subject_name}</div>}
+                      </td>
+                      <td className="px-5 py-4 text-xs font-medium text-zinc-600 whitespace-nowrap">
+                        <div>{item.uploaded_by_name || '\u2014'}</div>
+                        {item.created_at && <div className="text-[11px] text-zinc-400 mt-0.5">{fmtIST(item.created_at)}</div>}
+                      </td>
+                      <td className="px-5 py-4 text-xs font-medium text-zinc-500 whitespace-nowrap">
+                        {(() => {
+                          if (fileCount > 0 && hasLink) return `${fileCount} file${fileCount > 1 ? 's' : ''} + link`;
+                          if (fileCount > 0) return `${fileCount} file${fileCount > 1 ? 's' : ''}`;
+                          if (hasLink) return 'Link';
+                          return '\u2014';
+                        })()}
+                      </td>
+                      <td className="px-5 py-4 text-right whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-2">
+                          <button onClick={() => setViewingMaterial(item)}
+                            className="h-8 px-3 bg-white border border-zinc-200 text-zinc-700 hover:text-primary hover:border-primary/30 hover:bg-primary/5 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors">
+                            <FolderOpen className="size-3.5" /> Open
+                          </button>
+                          {(canEdit || isAdmin) && (
+                            <button onClick={() => openModal(item)} title="Edit"
+                              className="size-8 bg-white hover:bg-zinc-50 text-zinc-600 hover:text-primary rounded-md flex items-center justify-center transition-colors shadow-sm ring-1 ring-black/5">
+                              <Edit className="size-3.5" />
+                            </button>
+                          )}
+                          {(canDelete || isAdmin) && (
+                            <button onClick={() => handleDelete(item.id)} title="Delete"
+                              className="size-8 bg-white hover:bg-zinc-50 text-zinc-600 hover:text-red-600 rounded-md flex items-center justify-center transition-colors shadow-sm ring-1 ring-black/5">
+                              <Trash2 className="size-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </div>
@@ -402,11 +504,8 @@ export default function TeacherAdminMaterialsScreen() {
 // =====================================================================
 function MaterialViewerModal({ item, onClose }) {
   const aesthetics = getCardAesthetics(item.material_type);
-  const hasFile = !!item.file_path;
+  const files = materialFiles(item);
   const hasLink = !!item.external_link;
-  const kind = fileKind(item.file_path);
-  const previewable = hasFile && canPreviewFile(item);
-  const isOffice = kind === 'office';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/50 backdrop-blur-sm p-4" onClick={onClose}>
@@ -460,26 +559,40 @@ function MaterialViewerModal({ item, onClose }) {
             </div>
           )}
 
-          <div className="border-t border-zinc-100 pt-4 space-y-2">
+          <div className="border-t border-zinc-100 pt-4 space-y-3">
             <p className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Open this material</p>
 
-            {!hasFile && !hasLink && (
+            {files.length === 0 && !hasLink && (
               <p className="text-xs text-zinc-400 italic">No file or link was attached to this material.</p>
             )}
 
-            {hasFile && previewable && (
-              <button onClick={() => viewMaterialFile(item)}
-                className="w-full h-10 bg-white hover:bg-zinc-50 text-zinc-700 font-semibold text-xs rounded-md flex justify-center items-center gap-1.5 ring-1 ring-inset ring-zinc-200 shadow-sm transition-colors">
-                <Eye className="size-3.5" /> View file
-              </button>
-            )}
-
-            {hasFile && (
-              <button onClick={() => downloadMaterialFile(item)}
-                className="w-full h-10 bg-primary hover:bg-primary/90 text-white font-semibold text-xs rounded-md flex justify-center items-center gap-1.5 shadow-sm transition-colors">
-                <Download className="size-3.5" /> Download file
-              </button>
-            )}
+            {files.map((f, i) => {
+              const canPrev = canPreviewPath(f.data);
+              const office = fileKind(f.data) === 'office';
+              return (
+                <div key={i} className="rounded-md ring-1 ring-inset ring-zinc-200 bg-white p-2.5 space-y-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-zinc-700 min-w-0">
+                    <FileText className="size-3.5 text-primary shrink-0" />
+                    <span className="truncate">{f.name}</span>
+                  </div>
+                  <div className="flex gap-2">
+                    {canPrev && (
+                      <button onClick={() => viewOneFile(f.name, f.data)}
+                        className="flex-1 h-9 bg-white hover:bg-zinc-50 text-zinc-700 font-semibold text-xs rounded-md flex justify-center items-center gap-1.5 ring-1 ring-inset ring-zinc-200 shadow-sm transition-colors">
+                        <Eye className="size-3.5" /> View
+                      </button>
+                    )}
+                    <button onClick={() => downloadOneFile(f.name, f.data)}
+                      className="flex-1 h-9 bg-primary hover:bg-primary/90 text-white font-semibold text-xs rounded-md flex justify-center items-center gap-1.5 shadow-sm transition-colors">
+                      <Download className="size-3.5" /> Download
+                    </button>
+                  </div>
+                  {office && !canPrev && (
+                    <p className="text-[10px] text-zinc-400 leading-relaxed">Word, PowerPoint and Excel download and open in Office on your device.</p>
+                  )}
+                </div>
+              );
+            })}
 
             {hasLink && (
               <button onClick={() => window.open(item.external_link, '_blank', 'noopener')}
@@ -490,15 +603,6 @@ function MaterialViewerModal({ item, onClose }) {
 
             {hasLink && (
               <p className="text-[10px] text-zinc-400 break-all px-1">{item.external_link}</p>
-            )}
-
-            {hasFile && isOffice && !previewable && (
-              <div className="rounded-md bg-blue-50/60 ring-1 ring-blue-100 p-3 flex gap-2">
-                <Info className="size-4 text-blue-500 shrink-0 mt-0.5" />
-                <p className="text-[11px] text-blue-800 leading-relaxed">
-                  Word, PowerPoint and Excel files can't be previewed in the browser from here. Download it and it will open in Office on your device.
-                </p>
-              </div>
             )}
           </div>
         </div>
@@ -522,52 +626,58 @@ const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects })
     external_link: isEditMode ? material.external_link || "" : ""
   });
 
-  const [file, setFile] = useState(null);
+  const [files, setFiles] = useState(() => {
+    if (!isEditMode) return [];
+    if (Array.isArray(material.files) && material.files.length) {
+      return material.files.filter(f => f && f.data).map(f => ({ name: f.name || material.title || 'file', data: f.data }));
+    }
+    if (material.file_path) return [{ name: material.title || 'file', data: material.file_path }];
+    return [];
+  });
   const [isSaving, setIsSaving] = useState(false);
+
+  const handleAddFiles = async (e) => {
+    const picked = Array.from(e.target.files || []);
+    const MAX_SIZE = 10 * 1024 * 1024;
+    for (const f of picked) {
+      if (f.size > MAX_SIZE) { alert(`"${f.name}" is larger than 10MB and was skipped.`); continue; }
+      try {
+        const data = await new Promise((resolve, reject) => {
+          const r = new FileReader();
+          r.onloadend = () => resolve(r.result);
+          r.onerror = reject;
+          r.readAsDataURL(f);
+        });
+        setFiles(prev => [...prev, { name: f.name, data }]);
+      } catch (_) { alert(`Could not read "${f.name}".`); }
+    }
+    e.target.value = '';
+  };
+  const removeFile = (i) => setFiles(prev => prev.filter((_, idx) => idx !== i));
 
   const handleSave = async (e) => {
     e.preventDefault();
     if (!formData.title || !formData.class_id) return alert("Title and Class are required.");
-    const MAX_SIZE = 10 * 1024 * 1024;
-    if (file && file.size > MAX_SIZE) {
-        alert("This file is too large. Please select a file under 10MB.");
-        return;
-    }
     setIsSaving(true);
-    const payload = {
-        institutionId: user.institutionId,
-        uploaded_by: user.id,
-        ...formData
-    };
-    const sendRequest = async (finalPayload) => {
-        try {
-            const url = isEditMode ? `${API_BASE_URL}/admin/study-materials/${material.id}` : `${API_BASE_URL}/admin/study-materials`;
-
-            const res = await fetch(url, {
-                method: isEditMode ? 'PUT' : 'POST',
-                headers: {
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify(finalPayload)
-            });
-            if (!res.ok) throw new Error('Save failed');
-            onSave();
-            onClose();
-        } catch (error) {
-            alert("Save failed.");
-        } finally {
-            setIsSaving(false);
-        }
-    };
-    if (file) {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-            payload.materialFile = reader.result;
-            sendRequest(payload);
-        };
-        reader.readAsDataURL(file);
-    } else {
-        sendRequest(payload);
+    try {
+        const url = isEditMode ? `${API_BASE_URL}/admin/study-materials/${material.id}` : `${API_BASE_URL}/admin/study-materials`;
+        const res = await fetch(url, {
+            method: isEditMode ? 'PUT' : 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                institutionId: user.institutionId,
+                uploaded_by: user.id,
+                ...formData,
+                files
+            })
+        });
+        if (!res.ok) throw new Error('Save failed');
+        onSave();
+        onClose();
+    } catch (error) {
+        alert("Save failed.");
+    } finally {
+        setIsSaving(false);
     }
   };
 
@@ -630,10 +740,28 @@ const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects })
               </div>
 
               <div className="md:col-span-2 space-y-1.5">
-                <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">File Upload (Max 10MB)</label>
-                <input type="file" onChange={e => setFile(e.target.files[0])}
-                  className="block w-full text-sm text-zinc-500 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-zinc-100 file:text-zinc-700 hover:file:bg-zinc-200 cursor-pointer border border-zinc-200 rounded-md bg-white shadow-sm transition-colors focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 h-9 leading-9" />
-                <p className="text-[10px] font-medium text-zinc-400">A material can carry a file and a link together - both appear when it's opened.</p>
+                <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Files (Max 10MB each)</label>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                  <label className="cursor-pointer h-9 inline-flex items-center justify-center gap-1.5 bg-white border border-zinc-200 hover:bg-zinc-50 text-zinc-700 px-3 rounded-md text-xs font-semibold transition-colors shadow-sm w-full sm:w-auto shrink-0">
+                    <Paperclip className="size-3.5" /> Attach Files
+                    <input type="file" multiple onChange={handleAddFiles} className="hidden" />
+                  </label>
+                  <span className="text-[11px] font-medium text-zinc-400">Add one or more — up to 10MB each.</span>
+                </div>
+                {files.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {files.map((f, i) => (
+                      <div key={i} className="bg-primary/5 text-primary ring-1 ring-primary/20 px-2.5 py-1.5 rounded-md text-xs font-medium flex items-center gap-2 max-w-[220px]">
+                        <FileText className="size-3.5 shrink-0" />
+                        <span className="truncate flex-1">{f.name}</span>
+                        <button type="button" onClick={() => removeFile(i)} className="hover:text-red-500 shrink-0">
+                          <X className="size-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <p className="text-[10px] font-medium text-zinc-400">A material can carry files and a link together — all appear when it's opened. In Edit, remove any file or add new ones.</p>
               </div>
 
               <div className="md:col-span-2">

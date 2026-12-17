@@ -3,7 +3,8 @@ import { useAuth } from '../../context/AuthContext';
 import { API_BASE_URL } from '../../apiConfig';
 import {
   Plus, Edit, Trash2, X, Eye, Search, Loader2, ArrowLeft,
-  Paperclip, FileText, Star, ClipboardList, BookOpen, ChevronDown, Save
+  Paperclip, FileText, Star, ClipboardList, BookOpen, ChevronDown, Save,
+  LayoutGrid, List, User, Clock
 } from 'lucide-react';
 import { fmtDate, isoDate, fileToBase64 } from './HwUtils';
 import FileViewer from './FileViewer';
@@ -85,6 +86,17 @@ function AssignmentList({ user, canManage, onOpenSubmissions }) {
   const [items, setItems]     = useState([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery]     = useState('');
+
+  // Card is the default layout; the choice is remembered per browser.
+  const [viewMode, setViewMode] = useState(() => {
+    try { return localStorage.getItem('smartedz:hwView') || 'card'; } catch (_) { return 'card'; }
+  });
+  const setView = (m) => { setViewMode(m); try { localStorage.setItem('smartedz:hwView', m); } catch (_) {} };
+
+  // Read-only details view — shows the FULL description, questions & files.
+  const [viewing, setViewing] = useState(null);
+  const [viewAttachments, setViewAttachments] = useState([]);
+  const [detailFile, setDetailFile] = useState(null);
 
   // List filters (client-side, over the already-loaded homework).
   // '' = All. Subject options narrow to the chosen class.
@@ -240,6 +252,17 @@ function AssignmentList({ user, canManage, onOpenSubmissions }) {
     setModalOpen(true);
   };
 
+  // Open the read-only details view and pull the full record for attachments.
+  const openView = async (hw) => {
+    setViewing(hw);
+    setViewAttachments([]);
+    try {
+      const res = await fetch(`${API_BASE_URL}/admin/homework/${hw.id}`);
+      const full = await res.json();
+      setViewAttachments(full.attachments || []);
+    } catch { setViewAttachments([]); }
+  };
+
   // --- Questions list editing ------------------------------------
   const addQuestion = () => setQuestions(q => [...q, '']);
   const updateQuestion = (i, v) => setQuestions(q => q.map((x, idx) => idx === i ? v : x));
@@ -338,12 +361,29 @@ function AssignmentList({ user, canManage, onOpenSubmissions }) {
           </div>
         </div>
 
-        {canManage && (
-          <button onClick={openCreate}
-            className="h-9 px-4 bg-primary hover:bg-primary/90 text-white rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-colors w-full sm:w-auto shrink-0 sm:ml-auto">
-            <Plus className="size-3.5" /> Create Homework
-          </button>
-        )}
+        <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
+          {/* Card / List view toggle — card is the default */}
+          <div className="flex items-center gap-1 bg-zinc-100/80 p-1 rounded-md shrink-0">
+            <button onClick={() => setView('card')} title="Card view"
+              className={`size-7 flex items-center justify-center rounded transition-colors ${
+                viewMode === 'card' ? 'bg-white text-primary shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
+              }`}>
+              <LayoutGrid className="size-4" />
+            </button>
+            <button onClick={() => setView('list')} title="List view"
+              className={`size-7 flex items-center justify-center rounded transition-colors ${
+                viewMode === 'list' ? 'bg-white text-primary shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
+              }`}>
+              <List className="size-4" />
+            </button>
+          </div>
+          {canManage && (
+            <button onClick={openCreate}
+              className="h-9 px-4 bg-primary hover:bg-primary/90 text-white rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-colors flex-1 sm:flex-none shrink-0">
+              <Plus className="size-3.5" /> Create Homework
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="flex-1">
@@ -352,6 +392,67 @@ function AssignmentList({ user, canManage, onOpenSubmissions }) {
             <ClipboardList className="size-10 text-zinc-300 mb-3" />
             <p className="text-zinc-500 text-sm font-medium">{hasActiveFilter ? 'No homework matches your filters.' : 'No homework yet.'}</p>
             {canManage && !hasActiveFilter && <p className="text-zinc-400 text-xs mt-1.5">Click "Create Homework" to begin.</p>}
+          </div>
+        ) : viewMode === 'card' ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-4">
+            {filtered.map(it => (
+              <div key={it.id} className="group bg-white rounded-lg ring-1 ring-black/5 shadow-sm p-4 flex flex-col hover:ring-primary/20 hover:shadow transition-all">
+                <div onClick={() => openView(it)} className="flex flex-col flex-1 cursor-pointer" title="View details">
+                <div className="flex items-start justify-between gap-3">
+                  <span className="size-10 rounded-md bg-primary/10 text-primary ring-1 ring-primary/15 flex items-center justify-center shrink-0">
+                    <ClipboardList className="size-5" />
+                  </span>
+                  <span className={`inline-flex px-2 py-1 rounded text-[10px] font-semibold uppercase tracking-wider ring-1 ring-inset ${
+                    it.homework_type === 'Written'
+                      ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/20'
+                      : 'bg-primary/10 text-primary ring-primary/20'
+                  }`}>{it.homework_type}</span>
+                </div>
+
+                <h3 className="text-sm font-semibold text-zinc-900 mt-3 leading-snug break-words">{it.title}</h3>
+                <p className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mt-1.5 break-words">
+                  {it.class_group}{it.subject_name ? ` - ${it.subject_name}` : ''}
+                </p>
+
+                <div className="mt-3 space-y-1.5 text-[11px] text-zinc-500">
+                  {it.teacher_name && (
+                    <p className="flex items-center gap-1.5 break-words"><User className="size-3.5 text-zinc-400 shrink-0" /> {it.teacher_name}</p>
+                  )}
+                  <p className="flex items-center gap-1.5"><Clock className="size-3.5 text-zinc-400 shrink-0" /> Due {fmtDate(it.due_date)}</p>
+                  {it.created_by_name && (
+                    <p className="flex items-start gap-1.5 break-words">
+                      <User className="size-3.5 text-zinc-400 shrink-0 mt-0.5" />
+                      <span>By {it.created_by_name}{it.created_at ? ` \u00b7 ${fmtCreatedAt(it.created_at)}` : ''}</span>
+                    </p>
+                  )}
+                </div>
+                </div>
+
+                <div className="mt-auto pt-4 flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-primary bg-primary/5 ring-1 ring-inset ring-primary/15 px-2 py-1 rounded tabular-nums">
+                    {it.submission_count} {Number(it.submission_count) === 1 ? 'submission' : 'submissions'}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button onClick={() => onOpenSubmissions(it)}
+                      className="h-8 px-3 bg-white border border-zinc-200 text-zinc-700 hover:text-primary hover:border-primary/30 hover:bg-primary/5 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors">
+                      <Eye className="size-3.5" /> Submissions
+                    </button>
+                    {canManage && (
+                      <>
+                        <button onClick={() => openEdit(it)} title="Edit"
+                          className="size-8 bg-white hover:bg-zinc-50 text-zinc-600 hover:text-primary rounded-md flex items-center justify-center transition-colors shadow-sm ring-1 ring-black/5">
+                          <Edit className="size-3.5" />
+                        </button>
+                        <button onClick={() => handleDelete(it)} title="Delete"
+                          className="size-8 bg-white hover:bg-zinc-50 text-zinc-600 hover:text-red-600 rounded-md flex items-center justify-center transition-colors shadow-sm ring-1 ring-black/5">
+                          <Trash2 className="size-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
           </div>
         ) : (
           <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-x-auto custom-scrollbar">
@@ -370,7 +471,12 @@ function AssignmentList({ user, canManage, onOpenSubmissions }) {
               <tbody className="divide-y divide-zinc-100">
                 {filtered.map(it => (
                   <tr key={it.id} className="hover:bg-zinc-50/60 transition-colors group">
-                    <td className="px-5 py-4 font-semibold text-zinc-900 text-sm">{it.title}</td>
+                    <td className="px-5 py-4 font-semibold text-zinc-900 text-sm">
+                      <button type="button" onClick={() => openView(it)} title="View details"
+                        className="text-left hover:text-primary transition-colors">
+                        {it.title}
+                      </button>
+                    </td>
                     <td className="px-5 py-4">
                       <span className={`inline-flex px-2 py-1 rounded text-[10px] font-semibold uppercase tracking-wider ring-1 ring-inset ${
                         it.homework_type === 'Written'
@@ -566,6 +672,89 @@ function AssignmentList({ user, canManage, onOpenSubmissions }) {
           </div>
         </div>
       )}
+
+      {/* ---- READ-ONLY DETAILS (full description, questions & files) ---- */}
+      {viewing && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-zinc-900/40 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-lg ring-1 ring-black/5 w-full max-w-2xl shadow-xl relative max-h-[92vh] flex flex-col animate-in fade-in zoom-in-95 duration-200">
+            <div className="p-5 border-b border-zinc-100 flex justify-between items-start gap-3 bg-zinc-50/50 rounded-t-lg shrink-0">
+              <div className="min-w-0">
+                <h2 className="text-lg font-semibold text-zinc-900 leading-tight break-words">{viewing.title}</h2>
+                <p className="text-[11px] text-zinc-500 font-semibold uppercase tracking-wider mt-1">
+                  {viewing.class_group}{viewing.subject_name ? ` - ${viewing.subject_name}` : ''} - {viewing.homework_type}
+                </p>
+              </div>
+              <button onClick={() => setViewing(null)} className="text-zinc-400 hover:text-zinc-700 transition-colors p-1.5 hover:bg-zinc-100 rounded-md shrink-0">
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <div className="p-5 sm:p-6 overflow-y-auto custom-scrollbar space-y-6">
+              <div className="flex flex-wrap gap-x-5 gap-y-2 text-[11px] font-medium text-zinc-500">
+                {viewing.teacher_name && <span className="flex items-center gap-1.5"><User className="size-3.5 text-zinc-400" /> {viewing.teacher_name}</span>}
+                <span className="flex items-center gap-1.5"><Clock className="size-3.5 text-zinc-400" /> Due {fmtDate(viewing.due_date)}</span>
+                {viewing.created_by_name && <span className="flex items-center gap-1.5"><User className="size-3.5 text-zinc-400" /> By {viewing.created_by_name}{viewing.created_at ? ` \u00b7 ${fmtCreatedAt(viewing.created_at)}` : ''}</span>}
+              </div>
+
+              {/* FULL description — never truncated, wraps and scrolls */}
+              <div>
+                <div className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider mb-3">Description / Instructions</div>
+                {viewing.description && viewing.description.trim() ? (
+                  <div className="bg-zinc-50/50 p-4 rounded-md border border-zinc-100">
+                    <p className="text-sm text-zinc-700 leading-relaxed whitespace-pre-wrap break-words">{viewing.description}</p>
+                  </div>
+                ) : (
+                  <p className="text-sm text-zinc-400 italic">No description added.</p>
+                )}
+              </div>
+
+              {(viewing.questions || []).length > 0 && (
+                <div>
+                  <div className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider mb-3">Questions</div>
+                  <div className="bg-primary/5 p-4 rounded-md border border-primary/10">
+                    <ol className="list-decimal list-inside space-y-1.5">
+                      {viewing.questions.map((q, i) => (
+                        <li key={i} className="text-sm text-zinc-800 font-medium leading-relaxed break-words">{q}</li>
+                      ))}
+                    </ol>
+                  </div>
+                </div>
+              )}
+
+              {viewAttachments.length > 0 && (
+                <div>
+                  <div className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider mb-3">Attachments</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {viewAttachments.map((f, i) => (
+                      <button key={i} onClick={() => setDetailFile(f)}
+                        className="flex items-center gap-2.5 bg-white hover:bg-zinc-50 border border-zinc-200 p-3 rounded-md transition-colors text-left shadow-sm ring-1 ring-black/5 group w-full">
+                        <Paperclip className="size-4 text-primary shrink-0" />
+                        <span className="text-sm font-semibold text-zinc-700 truncate group-hover:text-primary transition-colors flex-1">{f.name}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="p-5 border-t border-zinc-100 flex justify-end gap-3 bg-zinc-50/50 rounded-b-lg shrink-0">
+              <button type="button" onClick={() => setViewing(null)}
+                className="h-9 px-4 bg-white border border-zinc-200 text-zinc-700 rounded-md font-semibold text-xs hover:bg-zinc-50 transition-colors">
+                Close
+              </button>
+              {canManage && (
+                <button type="button" onClick={() => { const hw = viewing; setViewing(null); openEdit(hw); }}
+                  className="h-9 px-6 bg-primary hover:bg-primary/90 text-white rounded-md font-semibold text-xs flex items-center justify-center gap-2 shadow-sm transition-colors">
+                  <Edit className="size-3.5" /> Edit
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* in-screen viewer for attachment files */}
+      <FileViewer file={detailFile} onClose={() => setDetailFile(null)} />
     </div>
   );
 }

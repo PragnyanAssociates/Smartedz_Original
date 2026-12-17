@@ -665,17 +665,17 @@ function KeywordsPanel({ chapter, canEdit }) {
               ) : (
               <div key={k.id} className="group bg-white ring-1 ring-black/5 rounded-md p-3 flex items-start gap-3 hover:ring-black/10 transition-shadow">
                 <div className="min-w-0 flex-1">
-                  <p className="font-semibold text-sm text-zinc-900 leading-tight">{k.term}</p>
-                  {k.definition && <p className="text-xs text-zinc-500 mt-1 leading-relaxed">{k.definition}</p>}
+                  <p className="font-semibold text-sm text-zinc-900 leading-tight break-words">{k.term}</p>
+                  {k.definition && <p className="text-xs text-zinc-500 mt-1 leading-relaxed break-words">{k.definition}</p>}
                   {k.example && (
-                    <p className="text-xs text-zinc-500 mt-1.5 leading-relaxed bg-zinc-50 ring-1 ring-inset ring-black/5 rounded px-2 py-1">
+                    <p className="text-xs text-zinc-500 mt-1.5 leading-relaxed break-words bg-zinc-50 ring-1 ring-inset ring-black/5 rounded px-2 py-1">
                       <span className="font-semibold text-zinc-600">Example: </span>
                       <span className="text-zinc-500 italic">{k.example}</span>
                     </p>
                   )}
                 </div>
                 {canEdit && (
-                  <div className="flex flex-col gap-1 shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                  <div className="flex items-center gap-1 shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                     <button onClick={() => openEdit(k)} title="Edit keyword"
                       className="p-1.5 text-zinc-300 hover:text-primary hover:bg-primary/5 rounded-md transition-colors">
                       <Edit className="size-3.5" />

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { API_BASE_URL } from '../../apiConfig';
-import { Video, PlayCircle, Search, X, Loader2, RefreshCw, Clock } from 'lucide-react';
+import { Video, PlayCircle, Search, X, Loader2, RefreshCw, Clock, LayoutGrid, List } from 'lucide-react';
 
 // Render a UTC datetime (Railway stores UTC) as IST for display. Handles
 // both bare "YYYY-MM-DD HH:MM:SS" strings and ISO strings / Date objects.
@@ -28,6 +28,12 @@ export default function StudentOnlineClasses() {
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [view, setView] = useState('live'); 
+
+  // Card is the default layout; the choice is remembered per browser.
+  const [layout, setLayout] = useState(() => {
+    try { return localStorage.getItem('smartedz:ocStudentView') || 'card'; } catch (_) { return 'card'; }
+  });
+  const setLayoutView = (m) => { setLayout(m); try { localStorage.setItem('smartedz:ocStudentView', m); } catch (_) {} };
 
   const loadData = useCallback(async () => {
     if (!user?.id) return;
@@ -71,35 +77,51 @@ export default function StudentOnlineClasses() {
   return (
     <div className="w-full py-6 lg:py-8 px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 space-y-4 sm:space-y-6 animate-in fade-in duration-300 flex flex-col flex-1 min-h-[calc(100vh-64px)]">
       
-      {/* Header and Controls */}
-      <header className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
-        <div className="flex flex-col shrink-0">
-          <h1 className="text-xl font-semibold text-zinc-900 tracking-tight flex items-center gap-2">
-            <Video className="text-primary size-5" /> Online Classes
-          </h1>
-          <p className="text-sm text-zinc-500 mt-1 font-medium">Join your live sessions or watch recorded lectures.</p>
+      {/* Header: title only */}
+      <header className="flex flex-col">
+        <h1 className="text-xl font-semibold text-zinc-900 tracking-tight flex items-center gap-2">
+          <Video className="text-primary size-5" /> Online Classes
+        </h1>
+        <p className="text-sm text-zinc-500 mt-1 font-medium">Join your live sessions or watch recorded lectures.</p>
+      </header>
+
+      {/* Controls row — under the heading */}
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+        <div className="relative w-full sm:w-72 shrink-0">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 size-4" />
+          <input value={query} onChange={e => setQuery(e.target.value)}
+            placeholder="Search classes..."
+            className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-9 pr-8 text-sm outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors placeholder:text-zinc-400" />
+          {query && (
+            <button onClick={() => setQuery('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600 transition-colors p-0.5">
+              <X className="size-3.5" />
+            </button>
+          )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-start xl:justify-end gap-3 w-full xl:w-auto">
-          <div className="relative w-full sm:flex-1 lg:w-72 lg:flex-none shrink-0">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 size-4" />
-            <input value={query} onChange={e => setQuery(e.target.value)}
-              placeholder="Search classes..."
-              className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-9 pr-8 text-sm outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors placeholder:text-zinc-400" />
-            {query && (
-              <button onClick={() => setQuery('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-600 transition-colors p-0.5">
-                <X className="size-3.5" />
-              </button>
-            )}
+        <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
+          {/* Card / List view toggle — card is the default */}
+          <div className="flex items-center gap-1 bg-zinc-100/80 p-1 rounded-md shrink-0">
+            <button onClick={() => setLayoutView('card')} title="Card view"
+              className={`size-7 flex items-center justify-center rounded transition-colors ${
+                layout === 'card' ? 'bg-white text-primary shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
+              }`}>
+              <LayoutGrid className="size-4" />
+            </button>
+            <button onClick={() => setLayoutView('list')} title="List view"
+              className={`size-7 flex items-center justify-center rounded transition-colors ${
+                layout === 'list' ? 'bg-white text-primary shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
+              }`}>
+              <List className="size-4" />
+            </button>
           </div>
-          
-          <button onClick={loadData} disabled={loading} 
-            className="h-9 px-4 bg-white border border-zinc-200 text-zinc-700 hover:bg-zinc-50 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-colors w-full sm:w-auto shrink-0">
+          <button onClick={loadData} disabled={loading}
+            className="h-9 px-4 bg-white border border-zinc-200 text-zinc-700 hover:bg-zinc-50 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-colors flex-1 sm:flex-none shrink-0">
             {loading ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
             Refresh
           </button>
         </div>
-      </header>
+      </div>
 
       {/* Segmented Tabs Component */}
       <div className="flex flex-wrap items-center gap-2 border-b border-zinc-200 pb-4">
@@ -123,6 +145,49 @@ export default function StudentOnlineClasses() {
           <div className="bg-white p-12 rounded-lg ring-1 ring-black/5 border-dashed text-center flex flex-col items-center">
             <Video className="size-10 text-zinc-300 mb-3" />
             <p className="text-zinc-500 text-sm font-medium">No {view} classes scheduled for you.</p>
+          </div>
+        ) : layout === 'card' ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
+            {filtered.map(c => {
+              const dt = new Date(c.class_datetime);
+              const isLive = c.class_type === 'live';
+              const isExpired = isLive && (dt < new Date());
+              const isActionable = !isExpired;
+              return (
+                <div key={c.id} className="group bg-white rounded-lg ring-1 ring-black/5 shadow-sm flex flex-col hover:ring-primary/30 hover:shadow-md transition-all p-4">
+                  <div className="flex items-start gap-3">
+                    <div className={`size-10 rounded-lg flex items-center justify-center shrink-0 ring-1 ring-inset ${isLive ? 'bg-emerald-50 text-emerald-600 ring-emerald-600/20' : 'bg-primary/10 text-primary ring-primary/20'}`}>
+                      {isLive ? <Video className="size-5" /> : <PlayCircle className="size-5" />}
+                    </div>
+                    <div className="min-w-0 pt-0.5">
+                      <h3 className="font-semibold text-zinc-900 text-sm leading-tight line-clamp-2">{c.title}</h3>
+                      {c.topic && <span className="inline-block text-[10px] font-semibold text-primary uppercase tracking-wider mt-1 bg-primary/5 ring-1 ring-primary/20 px-2 py-0.5 rounded">{c.topic}</span>}
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex items-center gap-2 text-xs font-medium text-zinc-600">
+                    <span className="text-primary font-semibold">{dt.toLocaleDateString()}</span>
+                    <span className="inline-flex items-center gap-1 text-zinc-500"><Clock className="size-3" />{dt.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>
+                    {isExpired && <span className="text-[10px] font-bold text-red-500 uppercase tracking-tight">Expired</span>}
+                  </div>
+
+                  <div className="mt-2 space-y-0.5 text-[11px] text-zinc-500">
+                    <div className="break-words"><span className="font-semibold text-zinc-600">Subject:</span> {c.subject_name}</div>
+                    <div className="break-words"><span className="font-semibold text-zinc-600">Teacher:</span> {c.teacher_name}</div>
+                    {c.created_by_name && (
+                      <div className="break-words"><span className="font-semibold text-zinc-600">By</span> {c.created_by_name}{c.created_at ? ` \u00b7 ${fmtIST(c.created_at)}` : ''}</div>
+                    )}
+                  </div>
+
+                  <div className="mt-auto pt-4">
+                    <button disabled={!isActionable} onClick={() => handleJoinOrWatch(c)}
+                      className={`w-full h-9 rounded-md font-semibold text-xs text-white transition-colors inline-flex items-center justify-center gap-1.5 shadow-sm ${!isActionable ? 'bg-zinc-300 text-zinc-500 cursor-not-allowed opacity-60' : isLive ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-primary hover:bg-primary/90'}`}>
+                      {isLive ? <><Video className="size-3.5" /> Join Live Class</> : <><PlayCircle className="size-3.5" /> Watch Recording</>}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         ) : (
           <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-x-auto custom-scrollbar">
