@@ -32,8 +32,11 @@ function YearSelect({ years, value, onChange, w = "w-full sm:w-48" }) {
   return (
     <div className="flex flex-col gap-1">
       <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Academic year</label>
-      <div className="relative">
-        <select value={value} onChange={onChange} className={`${SELECT_CLS} ${w}`}>
+      {/* The relative wrapper is sized to the field itself, so the calendar
+          icon pins to the right edge of the year box (not the far right of
+          the whole row). */}
+      <div className={`relative ${w}`}>
+        <select value={value} onChange={onChange} className={`${SELECT_CLS} w-full`}>
           {years.length === 0 && <option value="">No years</option>}
           {years.map(y => <option key={y.id} value={y.id}>{y.name}{y.isActive ? ' (active)' : ''}</option>)}
         </select>
@@ -444,7 +447,7 @@ export default function DownloadsTab({ data, user }) {
             <div className="rounded-md ring-1 ring-inset ring-blue-500/15 bg-blue-50/60 px-4 py-3 flex items-start gap-2.5">
               <Info className="size-4 text-blue-600 shrink-0 mt-0.5" />
               <div className="text-[11px] text-blue-800 leading-relaxed space-y-1">
-                <p>The complete directory in one sheet - <strong>Students</strong> class-wise & roll-wise, then <strong>Teachers</strong>, then <strong>Other staff</strong>, with every field from the Users tab (roll, admission no, Aadhaar, phone, address, class, parent, salaries, subjects, ...).</p>
+                <p>The complete directory in one sheet - <strong>Students</strong> class-wise & roll-wise, then <strong>Teachers</strong>, then <strong>Other staff</strong>, with every field from the Users tab (roll, admission no, Aadhaar, phone, address, class, parent, salaries, subjects).</p>
                 <p><span className="font-semibold">Filter:</span> download everyone, a single class, only Teachers, or only Other staff. Read-only - take it any time. Alumni are not included.</p>
               </div>
             </div>

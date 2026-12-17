@@ -31,7 +31,18 @@ export default function ManageLogin() {
   // The guide is written for whoever actually sets the school up.
   const fullAccess = isAllAccess || (canEdit && canDelete);
 
-  const [activeTab, setActiveTab] = useState('users');
+  // Remember the chosen tab for this browser session, so a refresh — or
+  // coming back to this module from another one — lands on the same tab
+  // instead of snapping back to Users. A fresh login (new session) starts
+  // clean on Users.
+  const TAB_KEY = 'smartedz:manageLogins:activeTab';
+  const [activeTab, setActiveTab] = useState(() => {
+    try { return sessionStorage.getItem(TAB_KEY) || 'users'; } catch (_) { return 'users'; }
+  });
+  const selectTab = useCallback((id) => {
+    setActiveTab(id);
+    try { sessionStorage.setItem(TAB_KEY, id); } catch (_) {}
+  }, []);
   const [help, setHelp] = useState(false);
   const [data, setData] = useState({
     users: [], roles: [], classes: [], academicYears: [], subjects: [],
@@ -57,6 +68,15 @@ export default function ManageLogin() {
   }, [user]);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+
+  // If a restored tab is one this user can't see (e.g. Menu Settings for a
+  // non-Super-Admin), fall back to Users so the content area is never blank.
+  useEffect(() => {
+    if (activeTab === 'menu-order' && !canOrderMenu) {
+      setActiveTab('users');
+      try { sessionStorage.setItem(TAB_KEY, 'users'); } catch (_) {}
+    }
+  }, [activeTab, canOrderMenu]);
 
   const tabs = [
     { id: 'users',       label: 'Users',          icon: Users },
@@ -95,7 +115,7 @@ export default function ManageLogin() {
         {tabs.map(t => (
           <button
             key={t.id}
-            onClick={() => setActiveTab(t.id)}
+            onClick={() => selectTab(t.id)}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
               activeTab === t.id
                 ? 'bg-primary text-white'

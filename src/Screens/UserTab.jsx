@@ -116,18 +116,16 @@ export default function UserTab({ data, fetchData, user }) {
     });
   }, [activeUsers, activeRoleTab, activeClass, search]);
 
-  // Running serial number (1 - N) for NON-student rows, in their displayed
-  // (alphabetical) order. Students are skipped here because they show their
-  // roll number instead. Used for the first column of the table.
+  // Running serial number (1 - N) across EVERY row, in display order.
+  // Shown as the first column everywhere EXCEPT the Student tab, where the
+  // student's real roll number is shown instead. In the mixed "All" view we
+  // show S.No (not roll) so classes don't all restart at roll 1.
   const serialMap = useMemo(() => {
     const map = {};
     let n = 0;
     filteredUsers.forEach(u => {
-      const isStudent = (u.role || '').toLowerCase().includes('student');
-      if (!isStudent) {
-        n += 1;
-        map[u.id] = n;
-      }
+      n += 1;
+      map[u.id] = n;
     });
     return map;
   }, [filteredUsers]);
@@ -320,15 +318,18 @@ export default function UserTab({ data, fetchData, user }) {
   const useDropdown = classFilters.length > 6;
 
   // First-column header text:
-  //  - Student tab          -> "Roll"  (rows show roll numbers)
-  //  - Other role tabs       -> "S.No"  (rows show running serial numbers)
-  //  - All tab (mixed)       -> "Roll / S.No"
+  //  - Student tab     -> "Roll"  (rows show real roll numbers)
+  //  - Every other tab -> "S.No"  (rows show a running serial number),
+  //                       including the mixed "All" tab.
   const firstColHeader = useMemo(() => {
     const tab = (activeRoleTab || '').toLowerCase();
-    if (tab === 'all') return 'Roll / S.No';
     if (tab.includes('student')) return 'Roll';
     return 'S.No';
   }, [activeRoleTab]);
+
+  // The first column shows the actual roll number ONLY on the Student tab.
+  // Everywhere else (All + every other role tab) it is a running S.No.
+  const onStudentTab = (activeRoleTab || '').toLowerCase().includes('student');
 
   // Academic year (auto-assigned by the backend on create, preserved on edit).
   // We only DISPLAY it here so the admin can see which year the user belongs to.
@@ -352,26 +353,13 @@ export default function UserTab({ data, fetchData, user }) {
 
   return (
     <div className="space-y-6">
-      {/* Top action bar - responsive: stacks on mobile, row on >= sm */}
-      <div className="flex flex-col sm:flex-row justify-between gap-4 sm:items-center mb-6">
-        <div className="relative w-full sm:w-auto flex-1 max-w-sm">
-          <Search className="size-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 shrink-0 pointer-events-none" />
-          <input
-            placeholder="Search name, email, username..."
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            className="w-full text-sm bg-white border border-zinc-200 rounded-md pl-9 pr-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 text-zinc-900 placeholder:text-zinc-400 transition-colors shadow-sm"
-          />
-        </div>
-        <button onClick={openAdd} className="bg-primary text-white px-4 py-2 rounded-md text-xs font-medium hover:bg-primary/90 transition-colors flex items-center justify-center gap-1.5 shadow-sm w-fit shrink-0 self-start sm:self-auto">
-          <Plus className="size-3.5 shrink-0" /> New User
-        </button>
-      </div>
-
-      {/* Filters Area */}
-      <div className="flex flex-col gap-4">
+      {/* Top row: role tabs on the left (where the search used to be) with the
+          New User button on the right. The role tabs wrap to as many lines as
+          they need; the search bar below sits in normal flow, so it always
+          lands just beneath the final tab line and stays responsive. */}
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 mb-4">
         {/* Role tabs */}
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 flex-1 min-w-0">
           <button onClick={() => handleRoleTab('all')}
             className={`px-3 py-1.5 rounded-md text-[10px] font-semibold uppercase tracking-wider transition-colors ${
               activeRoleTab === 'all'
@@ -390,6 +378,22 @@ export default function UserTab({ data, fetchData, user }) {
               {t.name} <span className="ml-1 opacity-80 tabular-nums">({t.count})</span>
             </button>
           ))}
+        </div>
+        <button onClick={openAdd} className="bg-primary text-white px-4 py-2 rounded-md text-xs font-medium hover:bg-primary/90 transition-colors flex items-center justify-center gap-1.5 shadow-sm w-fit shrink-0 self-start">
+          <Plus className="size-3.5 shrink-0" /> New User
+        </button>
+      </div>
+
+      {/* Search bar (moved below the role tabs) + the class filter */}
+      <div className="flex flex-col gap-4">
+        <div className="relative w-full sm:max-w-sm">
+          <Search className="size-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 shrink-0 pointer-events-none" />
+          <input
+            placeholder="Search name, email, username..."
+            value={search}
+            onChange={e => setSearch(e.target.value)}
+            className="w-full text-sm bg-white border border-zinc-200 rounded-md pl-9 pr-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 text-zinc-900 placeholder:text-zinc-400 transition-colors shadow-sm"
+          />
         </div>
 
         {/* Class filter - Student tab only, single class selected (no "All Classes") */}
@@ -450,7 +454,7 @@ export default function UserTab({ data, fetchData, user }) {
                   <td className="px-5 py-4">
                     <div className="flex items-center gap-3">
                       <span className="w-6 shrink-0 text-center text-xs font-semibold text-zinc-400 tabular-nums">
-                        {isStudent ? (u.roll_no || '-') : (serialMap[u.id] || '-')}
+                        {onStudentTab ? (u.roll_no || '-') : (serialMap[u.id] || '-')}
                       </span>
                       {/* Click the DP to enlarge it (WhatsApp-style viewer). */}
                       <ClickableAvatar src={u.profile_pic} name={u.name} size="sm" />

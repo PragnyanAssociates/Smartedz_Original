@@ -49,7 +49,8 @@ export default function MenuOrderTab({ user }) {
     const d = new Date(iso);
     if (isNaN(d.getTime())) return '';
     return d.toLocaleString('en-IN', {
-      day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true
+      day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true,
+      timeZone: 'Asia/Kolkata'   // always render the saved time in IST
     });
   };
 
@@ -64,8 +65,19 @@ export default function MenuOrderTab({ user }) {
         const merged = mergeWithDefaults(names);
         const al = {};
         (Array.isArray(rows) ? rows : []).forEach(r => { if (r.alias) al[r.module_name] = r.alias; });
+        // module_order.updated_at arrives from MySQL in UTC with no zone
+        // ("YYYY-MM-DD HH:MM:SS"). Tag it as UTC before parsing, otherwise the
+        // browser reads it as local time and the "Last saved" clock is off by
+        // the IST offset.
+        const toUtcMs = (v) => {
+          if (!v) return 0;
+          let str = v;
+          if (typeof v === 'string' && v.indexOf('T') === -1) str = v.replace(' ', 'T') + 'Z';
+          const t = new Date(str).getTime();
+          return isNaN(t) ? 0 : t;
+        };
         const times = Array.isArray(rows)
-          ? rows.map(r => (r.updated_at ? new Date(r.updated_at).getTime() : 0)).filter(Boolean) : [];
+          ? rows.map(r => toUtcMs(r.updated_at)).filter(Boolean) : [];
         const latest = times.length ? Math.max(...times) : null;
         if (alive) {
           setOrder(merged); setInitial(merged);
@@ -113,9 +125,8 @@ export default function MenuOrderTab({ user }) {
     setSaved(false);
     setAliases(prev => { const next = { ...prev, [name]: val }; aliasesRef.current = next; return next; });
   };
-  const onAliasBlur = (name) => {
-    if ((aliases[name] || '') !== (initialAliases[name] || '')) save();
-  };
+  // Aliases no longer auto-save on blur. The Save button commits the order
+  // and all alias edits together, once there is something to save.
 
   // ---- drag to reorder (handle only, so typing in the alias works) ----
   const handleDragStart = (e, name) => {
@@ -136,8 +147,7 @@ export default function MenuOrderTab({ user }) {
     if (!dragName || from < 0 || to < 0 || from === to) return;
     const arr = [...order];
     arr.splice(to, 0, arr.splice(from, 1)[0]);
-    setOrder(arr);
-    save(arr);
+    setOrder(arr);   // reorder only — the Save button commits it
   };
   const handleDragEnd = () => { setDragName(null); setOverName(null); };
 
@@ -155,13 +165,14 @@ export default function MenuOrderTab({ user }) {
       <div className="mb-6">
         <div>
           <h3 className="text-lg font-semibold text-zinc-900 tracking-tight">Menu Settings</h3>
-          <p className="text-[11px] text-zinc-500 mt-1 max-w-2xl">
+          <p className="text-[11px] text-zinc-500 mt-1 w-full">
             Arrange the sidebar and rename modules for your school. Drag a row to reorder it.
             The name on the left is the default; type an <strong className="text-zinc-700 font-semibold">Alias</strong> on
-            the right to show a different name to everyone here. Changes save automatically.
+            the right to show a different name to everyone here. The moment you change the order or an alias, the
+            <strong className="text-zinc-700 font-semibold"> Save</strong> button on the right turns blue — click it to save your changes. It stays dull while there is nothing to save.
           </p>
-          <p className="text-[11px] font-semibold text-primary mt-1 max-w-2xl">
-            After changing the order or names, refresh the browser to see the changes in the sidebar.
+          <p className="text-[11px] font-semibold text-primary mt-1 w-full">
+            After saving, refresh the browser to see the new order and names in the sidebar.
           </p>
           {lastSaved && (
             <p className="text-[11px] text-zinc-400 mt-1">
@@ -178,11 +189,25 @@ export default function MenuOrderTab({ user }) {
             <ListOrdered className="size-4 text-primary shrink-0" />
             <p className="text-sm font-semibold text-zinc-900 truncate">Sidebar — order &amp; names</p>
           </div>
-          <span className={`text-[10px] font-semibold uppercase tracking-wider shrink-0 ${
-            saving ? 'text-primary' : (saved && !dirty) ? 'text-emerald-600' : 'text-zinc-400'
-          }`}>
-            {saving ? 'Saving...' : (saved && !dirty) ? 'Saved' : `${order.length} modules`}
-          </span>
+          <div className="flex items-center gap-3 shrink-0">
+            <span className={`text-[10px] font-semibold uppercase tracking-wider ${
+              saving ? 'text-primary' : (saved && !dirty) ? 'text-emerald-600' : 'text-zinc-400'
+            }`}>
+              {saving ? 'Saving...' : (saved && !dirty) ? 'Saved' : `${order.length} modules`}
+            </span>
+            {/* Save stays dull until there's an unsaved change, then turns the
+                brand navy-blue. It commits the order + every alias together. */}
+            <button
+              onClick={() => save()}
+              disabled={!dirty || saving}
+              className={`px-4 py-1.5 rounded-md text-xs font-semibold transition-colors ${
+                dirty && !saving
+                  ? 'bg-primary text-white hover:bg-primary/90 shadow-sm cursor-pointer'
+                  : 'bg-zinc-100 text-zinc-400 cursor-not-allowed'
+              }`}>
+              {saving ? 'Saving...' : 'Save'}
+            </button>
+          </div>
         </div>
 
         {/* column hints */}
@@ -234,7 +259,7 @@ export default function MenuOrderTab({ user }) {
                     onFocus={() => setNoDrag(true)}
                     onMouseEnter={() => setNoDrag(true)}
                     onMouseLeave={() => setNoDrag(false)}
-                    onBlur={() => { setNoDrag(false); onAliasBlur(name); }}
+                    onBlur={() => setNoDrag(false)}
                     maxLength={100}
                     placeholder={m.label}
                     className="h-8 w-full rounded-md border border-zinc-200 bg-white px-2.5 text-xs text-zinc-900 placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-colors cursor-text select-text"
