@@ -13730,6 +13730,46 @@ app.delete('/api/fees/class-plan/:id', async (req, res) => {
   }
 });
 
+// ---- Rename an Other fee across EVERY class that uses it ----------
+// 'Other' fees are shared by title (Books, Library, …), so a rename must
+// update all plans with that title in the active year at once. Payments,
+// installments and assignments reference the plan by id, so they are all
+// preserved untouched — only the display title changes.
+app.post('/api/fees/other-fee/rename', async (req, res) => {
+  const { institutionId, academic_year_id, old_title, new_title, userId, userName } = req.body;
+  if (!institutionId || !old_title || !new_title || !String(new_title).trim()) {
+    return res.status(400).json({ error: 'institutionId, old_title and new_title are required.' });
+  }
+  const oldT = String(old_title).trim();
+  const newT = String(new_title).trim();
+  if (oldT === newT) return res.json({ success: true, unchanged: true });
+  try {
+    // Only the ACTIVE year can be edited — a closed year is history.
+    const activeYearId = await resolveYearId(institutionId);
+    if (academic_year_id != null && String(academic_year_id) !== String(activeYearId)) {
+      return res.status(400).json({ error: 'You can only rename fees for the active academic year.' });
+    }
+
+    // Block a clash with a DIFFERENT existing Other fee of that name.
+    const [clash] = await db.execute(
+      "SELECT id FROM fee_class_plans WHERE institutionId = ? AND (academic_year_id <=> ?) AND fee_category = 'other' AND title = ? LIMIT 1",
+      [institutionId, academic_year_id ?? null, newT]
+    );
+    if (clash.length) {
+      return res.status(400).json({ error: `A fee named "${newT}" already exists. Please pick a different name.` });
+    }
+
+    const [r] = await db.execute(
+      "UPDATE fee_class_plans SET title = ?, updated_by = ?, updated_by_name = ? WHERE institutionId = ? AND (academic_year_id <=> ?) AND fee_category = 'other' AND title = ?",
+      [newT, userId ?? null, userName ?? null, institutionId, academic_year_id ?? null, oldT]
+    );
+    res.json({ success: true, renamed: r.affectedRows || 0 });
+  } catch (err) {
+    console.error('fees/other-fee/rename error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ---- Assign / update a single student's payment mode -------------
 app.post('/api/fees/assign', async (req, res) => {
   const {
@@ -14786,6 +14826,7 @@ app.get('/api/fees/alerts/my/:studentId', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
 
 
 

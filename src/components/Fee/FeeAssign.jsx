@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
-import { Plus, Trash2, Save, GraduationCap, ChevronDown, Info, IndianRupee, Tag, FolderPlus } from 'lucide-react';
+import { Plus, Trash2, Save, GraduationCap, ChevronDown, Info, IndianRupee, Tag, FolderPlus, Pencil, Check, X } from 'lucide-react';
 import { API_BASE_URL } from '../../apiConfig';
 import { FeeYearSelect, ClosedYearNote } from './FeeYear';
 
@@ -216,8 +216,11 @@ function PlanEditor({ category, plan, presetTitle, titleEditable, planInstallmen
   const [form, setForm] = useState({ title: '', full_fee: '', full_due_date: '', installments: [] });
   const [saving, setSaving]     = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [editName, setEditName] = useState(false);   // renaming the Other-fee title
+  const [renaming, setRenaming] = useState(false);
 
   useEffect(() => {
+    setEditName(false);
     setForm({
       title: plan?.title ?? presetTitle ?? '',
       full_fee: plan ? String(plan.full_fee ?? '') : '',
@@ -276,19 +279,61 @@ function PlanEditor({ category, plan, presetTitle, titleEditable, planInstallmen
     } finally { setDeleting(false); }
   };
 
-  const titleDisabled = !canEdit || !titleEditable;
+  // Rename this Other fee for EVERY class that uses it (shared title), keeping
+  // all payments and installments intact (they reference the plan by id).
+  const doRename = async () => {
+    const newTitle = form.title.trim();
+    if (!newTitle) return alert('Please enter a fee name.');
+    if (!plan) { setEditName(false); return; }
+    if (newTitle === plan.title) { setEditName(false); return; }
+    setRenaming(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/fees/other-fee/rename`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          institutionId: user.institutionId,
+          academic_year_id: data.academic_year_id ?? null,
+          old_title: plan.title, new_title: newTitle,
+          userId: user?.id ?? null, userName: user?.name ?? null
+        })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) { alert(json.error || 'Failed to rename this fee.'); }
+      else { await fetchData(); setEditName(false); if (onSaved) onSaved(plan.id, newTitle); }
+    } finally { setRenaming(false); }
+  };
+  const cancelRename = () => { setForm(f => ({ ...f, title: plan?.title ?? '' })); setEditName(false); };
+
+  const titleDisabled = !canEdit || (!titleEditable && !editName);
 
   return (
     <div className="ring-1 ring-black/5 shadow-sm rounded-lg bg-white p-5 sm:p-6 space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div className="flex-1 max-w-md">
           <label className="text-xs font-semibold text-zinc-900 mb-1.5 flex items-center gap-1.5"><Tag className="size-3.5 text-primary" /> Title</label>
-          <input value={form.title} disabled={titleDisabled}
-            onChange={e => setForm(f => ({ ...f, title: e.target.value }))}
-            placeholder={isOther ? 'e.g. Books Fee, Library Fee' : ANNUAL_TITLE}
-            className="w-full rounded-md border border-zinc-200 shadow-sm bg-white px-3 h-9 text-sm font-medium text-zinc-900 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 disabled:bg-zinc-50 disabled:text-zinc-500" />
+          <div className="flex items-center gap-2">
+            <input value={form.title} disabled={titleDisabled}
+              onChange={e => setForm(f => ({ ...f, title: e.target.value }))}
+              placeholder={isOther ? 'e.g. Books Fee, Library Fee' : ANNUAL_TITLE}
+              className={`flex-1 min-w-0 rounded-md border shadow-sm bg-white px-3 h-9 text-sm font-medium text-zinc-900 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 disabled:bg-zinc-50 disabled:text-zinc-500 ${editName ? 'border-primary/40' : 'border-zinc-200'}`} />
+            {isOther && plan && !titleEditable && canEdit && !editName && (
+              <button onClick={() => setEditName(true)} title="Rename this fee for every class"
+                className="inline-flex items-center gap-1 h-9 px-3 shrink-0 text-xs font-medium text-primary bg-white ring-1 ring-primary/30 shadow-sm rounded-md hover:bg-primary/5 transition-colors">
+                <Pencil className="size-3.5" /> Edit
+              </button>
+            )}
+            {editName && (
+              <>
+                <button onClick={doRename} disabled={renaming} title="Save the new name"
+                  className="inline-flex items-center justify-center size-9 shrink-0 text-white bg-primary rounded-md hover:bg-primary/90 shadow-sm transition-colors disabled:opacity-50"><Check className="size-4" /></button>
+                <button onClick={cancelRename} disabled={renaming} title="Cancel"
+                  className="inline-flex items-center justify-center size-9 shrink-0 text-zinc-600 bg-white ring-1 ring-zinc-200 rounded-md hover:bg-zinc-50 transition-colors disabled:opacity-50"><X className="size-4" /></button>
+              </>
+            )}
+          </div>
           {!isOther && <p className="text-[10px] text-zinc-400 mt-1">The academic fee title is fixed.</p>}
-          {isOther && !titleEditable && <p className="text-[10px] text-zinc-400 mt-1">Shared title - set this class's amount below.</p>}
+          {isOther && !titleEditable && !editName && <p className="text-[10px] text-zinc-400 mt-1">Shared title - set this class's amount below. Use Edit to rename it for every class.</p>}
+          {isOther && editName && <p className="text-[10px] text-primary mt-1">Renaming updates this fee for every class and keeps all existing payments.</p>}
         </div>
         <div className="flex items-center gap-2">
           {isOther && plan && canEdit && (
@@ -297,7 +342,8 @@ function PlanEditor({ category, plan, presetTitle, titleEditable, planInstallmen
               <Trash2 className="size-3.5" /> {deleting ? 'Removing...' : 'Remove'}
             </button>
           )}
-          <button onClick={save} disabled={saving || !canEdit}
+          <button onClick={save} disabled={saving || !canEdit || editName}
+            title={editName ? 'Finish renaming first (confirm or cancel the name).' : ''}
             className="w-full sm:w-auto h-9 px-6 min-w-[120px] bg-primary text-white rounded-md text-xs font-medium hover:bg-primary/90 transition-colors flex items-center justify-center gap-1.5 shadow-sm disabled:opacity-50 disabled:cursor-not-allowed">
             <Save className="size-3.5" /> {saving ? 'Saving...' : 'Save Structure'}
           </button>

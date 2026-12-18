@@ -315,27 +315,29 @@ export default function Payments({ data, user, canEdit = true, years = [], yearI
 
       {proof.open && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/50 backdrop-blur-sm p-4" onClick={closeProof}>
-          <div className="bg-white rounded-lg border border-zinc-200 shadow-sm max-w-lg w-full p-4" onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between mb-3">
+          <div className="bg-white rounded-lg border border-zinc-200 shadow-sm w-full max-w-lg max-h-[90vh] flex flex-col p-4" onClick={e => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-3 shrink-0">
               <h4 className="text-sm font-semibold text-zinc-900">Payment Proof</h4>
               <button onClick={closeProof} className="flex items-center justify-center size-8 rounded text-zinc-500 hover:text-zinc-700 hover:bg-zinc-100 transition-colors">
                 <X className="size-5" />
               </button>
             </div>
-            {proof.loading ? (
-              <div className="h-40 flex items-center justify-center">
-                <div className="size-7 border-4 border-zinc-200 border-t-primary rounded-full animate-spin" />
-              </div>
-            ) : proof.img ? (
-              <img src={proof.img} alt="Payment slip" className="w-full rounded-md border border-zinc-200 shadow-sm" />
-            ) : proof.row?.method === 'online' ? (
-              <ReceiptView fields={receiptFields(proof.row)} />
-            ) : (
-              <div className="py-10 text-center">
-                <p className="text-sm text-zinc-600">No slip was uploaded for this offline payment.</p>
-              </div>
-            )}
-            <div className="flex justify-end mt-4">
+            <div className="flex-1 min-h-0 overflow-y-auto custom-scrollbar">
+              {proof.loading ? (
+                <div className="h-40 flex items-center justify-center">
+                  <div className="size-7 border-4 border-zinc-200 border-t-primary rounded-full animate-spin" />
+                </div>
+              ) : proof.img ? (
+                <img src={proof.img} alt="Payment slip" className="mx-auto max-w-full max-h-[72vh] w-auto h-auto object-contain rounded-md border border-zinc-200 shadow-sm" />
+              ) : proof.row?.method === 'online' ? (
+                <ReceiptView fields={receiptFields(proof.row)} />
+              ) : (
+                <div className="py-10 text-center">
+                  <p className="text-sm text-zinc-600">No slip was uploaded for this offline payment.</p>
+                </div>
+              )}
+            </div>
+            <div className="flex justify-end mt-4 shrink-0">
               <button onClick={downloadProof} disabled={proof.loading || (!proof.img && proof.row?.method !== 'online')}
                 className="inline-flex items-center justify-center gap-1.5 h-9 px-4 shrink-0 bg-primary text-white rounded-md text-xs font-semibold hover:bg-primary/90 transition-colors shadow-sm disabled:opacity-60">
                 <Download className="size-3.5" /> Download
