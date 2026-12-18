@@ -1,7 +1,15 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, Edit, UserMinus, X, Search, UserCircle2, BookOpen, Camera, AtSign, GraduationCap, ChevronDown, Eye } from 'lucide-react';
+import { Plus, Edit, UserMinus, X, Search, UserCircle2, BookOpen, Camera, AtSign, GraduationCap, ChevronDown, Eye, Download } from 'lucide-react';
 import { API_BASE_URL } from '../apiConfig';
+
+// Escape + open a print-ready A4 sheet (used by the Users list Download).
+const _esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+function openUsersPrint(html) {
+  const w = window.open('', '_blank');
+  if (!w) { alert('Please allow pop-ups to download / print the list.'); return; }
+  w.document.open(); w.document.write(html); w.document.close();
+}
 
 export default function UserTab({ data, fetchData, user }) {
   const [activeRoleTab, setActiveRoleTab] = useState('all');
@@ -351,15 +359,76 @@ export default function UserTab({ data, fetchData, user }) {
     return y ? y.name : 'No active academic year';
   };
 
+  // Download / print the CURRENT view (whatever role tab, class filter and
+  // search are active) as an A4 sheet the office can keep on file. The table
+  // header repeats on every page, so a long list prints cleanly across pages.
+  const downloadList = () => {
+    if (!filteredUsers.length) return;
+    const roleLabel = activeRoleTab === 'all' ? 'All Users' : activeRoleTab;
+    const clsLabel = onStudentTab && activeClass
+      ? (classFilters.find(c => String(c.id) === String(activeClass))?.label || '')
+      : '';
+    const parts = [roleLabel];
+    if (clsLabel) parts.push(clsLabel);
+    if (search.trim()) parts.push(`Search: "${search.trim()}"`);
+    const subtitle = parts.join('  \u00b7  ');
+    const firstCol = onStudentTab ? 'Roll' : 'S.No';
+
+    const body = filteredUsers.map(u => {
+      const cls = data.classes.find(c => c.id === u.class_id);
+      const isTeacher = (u.role || '').toLowerCase().includes('teacher');
+      const isStudent = (u.role || '').toLowerCase().includes('student');
+      const first = onStudentTab ? (u.roll_no || '-') : (serialMap[u.id] || '-');
+      const assignment = isStudent && cls
+        ? `${cls.className}${u.section ? ` - ${u.section}` : ''}`
+        : isTeacher ? (teacherSubjectNames(u.id) || 'Unassigned') : '-';
+      const contact = [u.email, u.username ? '@' + u.username : ''].filter(Boolean).join('  ');
+      return `<tr><td class="num">${_esc(first)}</td><td><strong>${_esc(u.name)}</strong>${contact ? `<div class="sub">${_esc(contact)}</div>` : ''}</td><td>${_esc(u.role)}</td><td>${_esc(assignment)}</td><td>${_esc(u.status || 'active')}</td></tr>`;
+    }).join('');
+
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>User List - ${_esc(roleLabel)}</title>
+    <style>
+      @page { size: A4 portrait; margin: 14mm; }
+      * { box-sizing: border-box; }
+      body { font-family: Arial, Helvetica, sans-serif; color:#1f2937; margin:0; }
+      .hdr { margin-bottom:14px; }
+      .hdr h1 { margin:0; font-size:22px; color:#111827; }
+      .hdr p { margin:6px 0 0; font-size:13px; color:#4b5563; font-weight:600; }
+      .hdr .count { color:#1e3a8a; }
+      table { width:100%; border-collapse:collapse; margin-top:8px; }
+      thead { display: table-header-group; }
+      th { background:#1e3a8a; color:#fff; font-size:11px; text-transform:uppercase; letter-spacing:.04em; padding:9px 10px; border:1px solid #1e3a8a; text-align:left; }
+      td { font-size:12.5px; padding:8px 10px; border:1px solid #d4d4d8; vertical-align:top; }
+      td.num { text-align:center; width:48px; color:#6b7280; font-weight:600; }
+      tr { page-break-inside: avoid; }
+      tbody tr:nth-child(even) { background:#f6f8fc; }
+      .sub { font-size:10.5px; color:#6b7280; margin-top:2px; }
+      .foot { margin-top:14px; text-align:right; font-size:10.5px; color:#9ca3af; }
+    </style></head>
+    <body onload="window.focus();window.print();">
+      <div class="hdr">
+        <h1>User List</h1>
+        <p>${_esc(subtitle)} <span class="count">\u2014 ${filteredUsers.length} user${filteredUsers.length === 1 ? '' : 's'}</span></p>
+      </div>
+      <table>
+        <thead><tr><th>${firstCol}</th><th>Name &amp; Contact</th><th>Role</th><th>Assignment</th><th>Status</th></tr></thead>
+        <tbody>${body}</tbody>
+      </table>
+      <div class="foot">Generated ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}</div>
+    </body></html>`;
+
+    openUsersPrint(html);
+  };
+
   return (
     <div className="space-y-6">
       {/* Top row: role tabs on the left (where the search used to be) with the
           New User button on the right. The role tabs wrap to as many lines as
           they need; the search bar below sits in normal flow, so it always
           lands just beneath the final tab line and stays responsive. */}
-      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 mb-4">
+      <div className="mb-4">
         {/* Role tabs */}
-        <div className="flex flex-wrap gap-2 flex-1 min-w-0">
+        <div className="flex flex-wrap gap-2">
           <button onClick={() => handleRoleTab('all')}
             className={`px-3 py-1.5 rounded-md text-[10px] font-semibold uppercase tracking-wider transition-colors ${
               activeRoleTab === 'all'
@@ -379,21 +448,30 @@ export default function UserTab({ data, fetchData, user }) {
             </button>
           ))}
         </div>
-        <button onClick={openAdd} className="bg-primary text-white px-4 py-2 rounded-md text-xs font-medium hover:bg-primary/90 transition-colors flex items-center justify-center gap-1.5 shadow-sm w-fit shrink-0 self-start">
-          <Plus className="size-3.5 shrink-0" /> New User
-        </button>
       </div>
 
-      {/* Search bar (moved below the role tabs) + the class filter */}
+      {/* Search bar (left) with Download + New User on the right + the class filter */}
       <div className="flex flex-col gap-4">
-        <div className="relative w-full sm:max-w-sm">
-          <Search className="size-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 shrink-0 pointer-events-none" />
-          <input
-            placeholder="Search name, email, username..."
-            value={search}
-            onChange={e => setSearch(e.target.value)}
-            className="w-full text-sm bg-white border border-zinc-200 rounded-md pl-9 pr-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 text-zinc-900 placeholder:text-zinc-400 transition-colors shadow-sm"
-          />
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+          <div className="relative w-full sm:max-w-sm sm:flex-1">
+            <Search className="size-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 shrink-0 pointer-events-none" />
+            <input
+              placeholder="Search name, email, username..."
+              value={search}
+              onChange={e => setSearch(e.target.value)}
+              className="w-full text-sm bg-white border border-zinc-200 rounded-md pl-9 pr-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 text-zinc-900 placeholder:text-zinc-400 transition-colors shadow-sm"
+            />
+          </div>
+          <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto shrink-0">
+            <button onClick={downloadList} disabled={filteredUsers.length === 0} title="Download / print this list (A4)"
+              className="bg-white border border-zinc-200 text-zinc-700 hover:bg-zinc-50 hover:text-primary hover:border-primary/30 disabled:opacity-50 px-4 py-2 rounded-md text-xs font-medium transition-colors flex items-center justify-center gap-1.5 shadow-sm flex-1 sm:flex-none">
+              <Download className="size-3.5 shrink-0" /> Download
+            </button>
+            <button onClick={openAdd}
+              className="bg-primary text-white px-4 py-2 rounded-md text-xs font-medium hover:bg-primary/90 transition-colors flex items-center justify-center gap-1.5 shadow-sm flex-1 sm:flex-none">
+              <Plus className="size-3.5 shrink-0" /> New User
+            </button>
+          </div>
         </div>
 
         {/* Class filter - Student tab only, single class selected (no "All Classes") */}

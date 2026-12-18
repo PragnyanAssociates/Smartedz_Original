@@ -2,7 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { API_BASE_URL } from '../../apiConfig';
 import {
   Plus, Edit, Trash2, X, Loader2, RefreshCw, BarChart3, BookOpen, ChevronDown, Save,
-  HelpCircle, ShieldCheck, Layers, Library as LibraryIcon
+  HelpCircle, ShieldCheck, Layers, Library as LibraryIcon, Search
 } from 'lucide-react';
 import { fmtDate } from './SyllabusUtils';
 
@@ -52,8 +52,9 @@ export default function SyllabusManagement({
   const [loading, setLoading] = useState(true);
   const reqSeq = useRef(0);
 
-  // ---- subject filter (local; resets when type/class changes) ----
+  // ---- subject filter + free-text search (local; reset when type/class changes) ----
   const [filterSubject, setFilterSubject] = useState('');
+  const [query, setQuery] = useState('');
 
   // ---- create / edit syllabus modal ----
   const [modalOpen, setModalOpen] = useState(false);
@@ -142,8 +143,8 @@ export default function SyllabusManagement({
 
   useEffect(() => { load(); }, [load]);
 
-  // Reset the subject filter whenever the type or class changes.
-  useEffect(() => { setFilterSubject(''); }, [activeTypeId, filterClass]);
+  // Reset the subject filter + search whenever the type or class changes.
+  useEffect(() => { setFilterSubject(''); setQuery(''); }, [activeTypeId, filterClass]);
 
   // Subjects present in the current rows (options for the Subject filter).
   const subjectOptions = useMemo(() => {
@@ -152,11 +153,16 @@ export default function SyllabusManagement({
     return Array.from(map, ([id, name]) => ({ id, name })).sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
   }, [rows]);
 
-  // Rows after the Subject filter.
+  // Rows after the Subject filter + search box.
   const filteredRows = useMemo(() => {
-    if (!filterSubject) return rows;
-    return rows.filter(r => String(r.subject_id) === String(filterSubject));
-  }, [rows, filterSubject]);
+    const q = query.trim().toLowerCase();
+    return rows.filter(r => {
+      if (filterSubject && String(r.subject_id) !== String(filterSubject)) return false;
+      if (!q) return true;
+      return [r.subject_name, r.class_group, r.teacher_name, r.updated_by_name]
+        .some(v => String(v || '').toLowerCase().includes(q));
+    });
+  }, [rows, filterSubject, query]);
 
   // ---- save the type order (Super Admin) ----
   const saveTypeOrder = async (ids) => {
@@ -434,6 +440,21 @@ export default function SyllabusManagement({
             </div>
 
             <div className="flex items-center gap-2 w-full md:w-auto">
+              <div className="relative flex-1 md:flex-none md:w-56">
+                <Search className="size-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={e => setQuery(e.target.value)}
+                  placeholder="Search subject or teacher..."
+                  className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-9 pr-8 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors" />
+                {query && (
+                  <button onClick={() => setQuery('')} title="Clear search"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 transition-colors">
+                    <X className="size-3.5" />
+                  </button>
+                )}
+              </div>
               <button onClick={() => activeType && onOpenLibrary(activeType)} disabled={!activeType}
                 title={activeType ? `Textbooks and materials for ${activeType.name}` : ''}
                 className="h-9 px-4 bg-white border border-zinc-200 text-zinc-700 hover:text-primary hover:border-primary/30 hover:bg-primary/5 disabled:opacity-50 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-colors flex-1 md:flex-none">
@@ -458,7 +479,7 @@ export default function SyllabusManagement({
                 <p className="text-zinc-500 text-sm font-medium">
                   {rows.length === 0
                     ? <>No syllabuses for {activeClass ? classLabel(activeClass) : 'this class'} in {activeType ? `"${activeType.name}"` : 'this type'} yet.</>
-                    : 'No syllabus matches the selected subject.'}
+                    : (query.trim() ? `No syllabus matches "${query.trim()}".` : 'No syllabus matches the selected subject.')}
                 </p>
                 {rows.length === 0 && canEdit && <p className="text-zinc-400 text-xs mt-1.5">Click "Create Syllabus" to begin.</p>}
               </div>

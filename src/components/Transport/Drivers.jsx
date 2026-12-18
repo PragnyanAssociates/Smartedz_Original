@@ -15,6 +15,7 @@ export default function Drivers({ user, canEdit, canDelete }) {
   const [savingEdit, setSavingEdit] = useState(false);
   const [busyId, setBusyId]   = useState(null);
   const [zoom, setZoom]       = useState(null);   // {src, alt}
+  const [query, setQuery]     = useState('');
 
   const load = useCallback(async () => {
     if (!user?.institutionId) return;
@@ -81,6 +82,14 @@ export default function Drivers({ user, canEdit, canDelete }) {
   const licenseShown = editing && (editing.license_image || (!editing.removeLicense ? editing.existingLicense : ''));
   const aadharShown  = editing && (editing.aadhar_image || (!editing.removeAadhar ? editing.existingAadhar : ''));
 
+  const q = query.trim().toLowerCase();
+  const filtered = !q ? rows : rows.filter(s =>
+    (s.name || '').toLowerCase().includes(q) ||
+    (s.phone || '').toLowerCase().includes(q) ||
+    (s.license_no || '').toLowerCase().includes(q) ||
+    (s.staff_role || '').toLowerCase().includes(q)
+  );
+
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-3">
@@ -92,11 +101,18 @@ export default function Drivers({ user, canEdit, canDelete }) {
             </button>
           ))}
         </div>
-        {canEdit && (
-          <button onClick={() => setAddOpen(true)} className="inline-flex items-center justify-center gap-1.5 bg-primary text-white h-9 px-4 shrink-0 rounded-md text-xs font-semibold hover:bg-primary/90 shadow-sm">
-            <UserPlus className="size-4" /> Add {tab}s
-          </button>
-        )}
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="relative flex-1 sm:w-60 sm:flex-none">
+            <Search className="size-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input value={query} onChange={e => setQuery(e.target.value)} placeholder={`Search ${tab.toLowerCase()}s...`}
+              className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-9 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-colors shadow-sm" />
+          </div>
+          {canEdit && (
+            <button onClick={() => setAddOpen(true)} className="inline-flex items-center justify-center gap-1.5 bg-primary text-white h-9 px-4 shrink-0 rounded-md text-xs font-semibold hover:bg-primary/90 shadow-sm">
+              <UserPlus className="size-4" /> Add {tab}s
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="ring-1 ring-black/5 shadow-sm rounded-lg bg-white overflow-hidden">
@@ -113,7 +129,7 @@ export default function Drivers({ user, canEdit, canDelete }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
-                {rows.length ? rows.map(s => (
+                {filtered.length ? filtered.map(s => (
                   <tr key={s.id} className="hover:bg-zinc-50/60 transition-colors">
                     <td className="px-5 py-3 text-sm font-medium text-zinc-900">
                       <div className="flex items-center gap-2.5">
@@ -145,7 +161,7 @@ export default function Drivers({ user, canEdit, canDelete }) {
                     </td>
                   </tr>
                 )) : (
-                  <tr><td colSpan="7" className="px-5 py-10 text-center text-xs text-zinc-500 italic">No {tab.toLowerCase()}s added yet.</td></tr>
+                  <tr><td colSpan="7" className="px-5 py-10 text-center text-xs text-zinc-500 italic">{query.trim() ? `No ${tab.toLowerCase()}s match your search.` : `No ${tab.toLowerCase()}s added yet.`}</td></tr>
                 )}
               </tbody>
             </table>

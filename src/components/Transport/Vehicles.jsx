@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Bus, Plus, Pencil, Trash2, X, Save, ChevronDown, Eye, Upload, ImageIcon } from 'lucide-react';
+import { Bus, Plus, Pencil, Trash2, X, Save, ChevronDown, Eye, Upload, ImageIcon, Search } from 'lucide-react';
 import { API_BASE_URL } from '../../apiConfig';
 import { Thumb, Lightbox } from './ImageBits';
 
@@ -16,6 +16,7 @@ export default function Vehicles({ user, canEdit, canDelete }) {
   const [busyId, setBusyId]   = useState(null);
   const [removeImg, setRemoveImg] = useState(false);
   const [zoom, setZoom]       = useState(null);   // {src, alt}
+  const [query, setQuery]     = useState('');
 
   const load = useCallback(async () => {
     if (!user?.institutionId) return;
@@ -85,15 +86,30 @@ export default function Vehicles({ user, canEdit, canDelete }) {
 
   const shownImage = modal?.vehicle_image || (!removeImg ? modal?.existingImage : '');
 
+  const q = query.trim().toLowerCase();
+  const filtered = !q ? rows : rows.filter(v =>
+    (v.vehicle_no || '').toLowerCase().includes(q) ||
+    (v.vehicle_code || '').toLowerCase().includes(q) ||
+    (v.vehicle_name || '').toLowerCase().includes(q) ||
+    (v.vehicle_type || '').toLowerCase().includes(q)
+  );
+
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <p className="text-[11px] text-zinc-400">{rows.length} vehicle{rows.length === 1 ? '' : 's'}</p>
-        {canEdit && (
-          <button onClick={openNew} className="inline-flex items-center justify-center gap-1.5 bg-primary text-white h-9 px-4 shrink-0 rounded-md text-xs font-semibold hover:bg-primary/90 shadow-sm">
-            <Plus className="size-4" /> Add Vehicle
-          </button>
-        )}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <p className="text-[11px] text-zinc-400 shrink-0">{rows.length} vehicle{rows.length === 1 ? '' : 's'}</p>
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="relative flex-1 sm:w-64 sm:flex-none">
+            <Search className="size-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search vehicles..."
+              className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-9 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-colors shadow-sm" />
+          </div>
+          {canEdit && (
+            <button onClick={openNew} className="inline-flex items-center justify-center gap-1.5 bg-primary text-white h-9 px-4 shrink-0 rounded-md text-xs font-semibold hover:bg-primary/90 shadow-sm">
+              <Plus className="size-4" /> Add Vehicle
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="ring-1 ring-black/5 shadow-sm rounded-lg bg-white overflow-hidden">
@@ -110,7 +126,7 @@ export default function Vehicles({ user, canEdit, canDelete }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
-                {rows.length ? rows.map(v => (
+                {filtered.length ? filtered.map(v => (
                   <tr key={v.id} className="hover:bg-zinc-50/60 transition-colors">
                     <td className="px-5 py-3 text-sm font-semibold text-zinc-900">
                       <div className="flex items-center gap-2.5">
@@ -138,7 +154,7 @@ export default function Vehicles({ user, canEdit, canDelete }) {
                     </td>
                   </tr>
                 )) : (
-                  <tr><td colSpan="8" className="px-5 py-10 text-center text-xs text-zinc-500 italic">No vehicles yet.</td></tr>
+                  <tr><td colSpan="8" className="px-5 py-10 text-center text-xs text-zinc-500 italic">{query.trim() ? 'No vehicles match your search.' : 'No vehicles yet.'}</td></tr>
                 )}
               </tbody>
             </table>

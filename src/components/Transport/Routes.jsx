@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Route as RouteIcon, Plus, Pencil, Trash2, ChevronLeft, MapPin, Bus, User, Users, X, Save, ChevronDown, MapPinned, Eye, ExternalLink, Navigation } from 'lucide-react';
+import { Route as RouteIcon, Plus, Pencil, Trash2, ChevronLeft, MapPin, Bus, User, Users, X, Save, ChevronDown, MapPinned, Eye, ExternalLink, Navigation, Search } from 'lucide-react';
 import { API_BASE_URL } from '../../apiConfig';
 import LeafletMap, { parseLatLng } from './LeafletMap';
 import { Thumb, Lightbox } from './ImageBits';
@@ -14,6 +14,7 @@ export default function Routes({ user, canEdit, canDelete }) {
   const [busyId, setBusyId]   = useState(null);
   const [zoom, setZoom]       = useState(null);   // {src, alt}
   const [live, setLive]       = useState({});     // route_id -> track
+  const [query, setQuery]     = useState('');
 
   const load = useCallback(async () => {
     if (!user?.institutionId) return;
@@ -61,15 +62,33 @@ export default function Routes({ user, canEdit, canDelete }) {
       onSaved={() => { setMode('list'); setEditingId(null); }} />;
   }
 
+  const q = query.trim().toLowerCase();
+  const filtered = !q ? rows : rows.filter(r =>
+    (r.route_name || '').toLowerCase().includes(q) ||
+    (r.route_code || '').toLowerCase().includes(q) ||
+    (r.vehicle_no || '').toLowerCase().includes(q) ||
+    (r.vehicle_name || '').toLowerCase().includes(q) ||
+    (r.vehicle_code || '').toLowerCase().includes(q) ||
+    (r.driver_name || '').toLowerCase().includes(q) ||
+    (r.assistant_name || '').toLowerCase().includes(q)
+  );
+
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <p className="text-[11px] text-zinc-400">{rows.length} route{rows.length === 1 ? '' : 's'}</p>
-        {canEdit && (
-          <button onClick={() => { setEditingId(null); setMode('edit'); }} className="inline-flex items-center justify-center gap-1.5 bg-primary text-white h-9 px-4 shrink-0 rounded-md text-xs font-semibold hover:bg-primary/90 shadow-sm transition-colors">
-            <Plus className="size-4" /> New Route
-          </button>
-        )}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <p className="text-[11px] text-zinc-400 shrink-0">{rows.length} route{rows.length === 1 ? '' : 's'}</p>
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="relative flex-1 sm:w-64 sm:flex-none">
+            <Search className="size-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search routes..."
+              className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-9 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-colors shadow-sm" />
+          </div>
+          {canEdit && (
+            <button onClick={() => { setEditingId(null); setMode('edit'); }} className="inline-flex items-center justify-center gap-1.5 bg-primary text-white h-9 px-4 shrink-0 rounded-md text-xs font-semibold hover:bg-primary/90 shadow-sm transition-colors">
+              <Plus className="size-4" /> New Route
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="ring-1 ring-black/5 rounded-lg bg-white overflow-hidden shadow-sm">
@@ -86,7 +105,7 @@ export default function Routes({ user, canEdit, canDelete }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-zinc-100">
-                {rows.length ? rows.map(r => (
+                {filtered.length ? filtered.map(r => (
                   <tr key={r.id} className="hover:bg-zinc-50/60 transition-colors">
                     <td className="px-5 py-3">
                       <div className="flex items-start gap-2">
@@ -133,7 +152,7 @@ export default function Routes({ user, canEdit, canDelete }) {
                     </td>
                   </tr>
                 )) : (
-                  <tr><td colSpan="8" className="px-5 py-10 text-center text-xs text-zinc-500 italic">No routes yet. Create one to add pickup &amp; drop points.</td></tr>
+                  <tr><td colSpan="8" className="px-5 py-10 text-center text-xs text-zinc-500 italic">{query.trim() ? 'No routes match your search.' : 'No routes yet. Create one to add pickup & drop points.'}</td></tr>
                 )}
               </tbody>
             </table>

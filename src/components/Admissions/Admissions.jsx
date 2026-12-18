@@ -80,6 +80,12 @@ export default function AdmissionsScreen() {
 
   // Filters
   const [searchText, setSearchText] = useState('');
+  const [listQuery, setListQuery] = useState(''); // instant client-side search over the loaded list
+  // On wide screens the detail pane shows beside the list, so we auto-open the
+  // first record (no empty right pane). On phones the list shows first, so we
+  // leave nothing selected there.
+  const [isLgUp, setIsLgUp] = useState(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true);
   const [years, setYears] = useState([]);              // [{id, name, isActive}]
   const [filterYear, setFilterYear] = useState('');    // academic_year_id (string) or 'all'
   const [filterJoiningClass, setFilterJoiningClass] = useState('');
@@ -158,6 +164,15 @@ export default function AdmissionsScreen() {
     } catch (e) { console.error('years load:', e); }
   }, [user]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const onChange = () => setIsLgUp(mq.matches);
+    onChange();
+    mq.addEventListener ? mq.addEventListener('change', onChange) : mq.addListener(onChange);
+    return () => { mq.removeEventListener ? mq.removeEventListener('change', onChange) : mq.removeListener(onChange); };
+  }, []);
+
   useEffect(() => { loadMeta(); }, [loadMeta]);
   useEffect(() => { fetchData(); }, [fetchData]);
   useEffect(() => { fetchCounts(); }, [fetchCounts]);
@@ -180,11 +195,25 @@ export default function AdmissionsScreen() {
     return gradeSelectOptions.some(o => o.value === val) ? gradeSelectOptions : [...gradeSelectOptions, { value: val, label: val }];
   };
 
-  // Apply the Joining Class filter to whatever the server returned.
+  // Apply the Joining Class filter + the instant list search to whatever the
+  // server returned.
   const displayData = useMemo(() => {
-    if (!filterJoiningClass) return data;
-    return data.filter(it => normGrade(it.joining_grade) === normGrade(filterJoiningClass));
-  }, [data, filterJoiningClass]);
+    const q = listQuery.trim().toLowerCase();
+    return data.filter(it => {
+      if (filterJoiningClass && normGrade(it.joining_grade) !== normGrade(filterJoiningClass)) return false;
+      if (!q) return true;
+      return [it.student_name, it.admission_no, it.joining_grade, it.parent_name, it.parent_phone, it.phone_no]
+        .some(v => String(v || '').toLowerCase().includes(q));
+    });
+  }, [data, filterJoiningClass, listQuery]);
+
+  // On wide screens, default to the first application so the detail pane is
+  // never left empty. Only kicks in when nothing is selected (so it fills the
+  // gap on load / tab switch without fighting the user's own clicks).
+  useEffect(() => {
+    if (loading || selectedItem || !isLgUp) return;
+    if (displayData.length > 0) setSelectedItem(displayData[0]);
+  }, [loading, selectedItem, isLgUp, displayData]);
 
   // The single top "Download (Excel)" button exports EVERY application —
   // Pending + Approved + Rejected together — for the selected academic year,
@@ -395,12 +424,25 @@ export default function AdmissionsScreen() {
           </div>
 
           <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-hidden flex flex-col h-[70vh]">
-            <div className="p-4 border-b border-zinc-100 flex justify-between items-center bg-zinc-50/50 shrink-0">
-              <h2 className="font-semibold text-zinc-800 text-sm">{tab} ({displayData.length})</h2>
+            <div className="p-4 border-b border-zinc-100 flex items-center gap-2 bg-zinc-50/50 shrink-0">
+              <h2 className="font-semibold text-zinc-800 text-sm shrink-0 whitespace-nowrap">{tab} ({displayData.length})</h2>
+              {/* Instant search over the loaded list */}
+              <div className="relative flex-1 min-w-0">
+                <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-400 size-3.5 pointer-events-none" />
+                <input type="text" value={listQuery} onChange={e => setListQuery(e.target.value)}
+                  placeholder="Search list..."
+                  className="h-8 w-full bg-white border border-zinc-200 rounded-md pl-8 pr-7 text-xs text-zinc-900 placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors" />
+                {listQuery && (
+                  <button onClick={() => setListQuery('')} title="Clear"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 transition-colors">
+                    <X className="size-3.5" />
+                  </button>
+                )}
+              </div>
               {/* Add is only available in the Pending tab (that's the intake) */}
               {tab === 'Pending' && canAct && (
                 <button onClick={openAdd} title="New application"
-                  className="h-8 px-3 bg-primary hover:bg-primary/90 text-white rounded-md text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition-colors">
+                  className="h-8 px-3 bg-primary hover:bg-primary/90 text-white rounded-md text-xs font-semibold inline-flex items-center gap-1.5 shadow-sm transition-colors shrink-0">
                   <Plus className="size-3.5" /> Add
                 </button>
               )}
@@ -410,7 +452,9 @@ export default function AdmissionsScreen() {
                 <div className="p-10 flex justify-center"><Loader2 className="animate-spin text-primary size-6" /></div>
               ) : displayData.length === 0 ? (
                 <div className="p-10 text-center text-zinc-400 font-medium text-sm">
-                  {filterJoiningClass ? `No ${tab.toLowerCase()} applications for ${filterJoiningClass}.` : `No ${tab.toLowerCase()} applications.`}
+                  {listQuery.trim()
+                    ? `No ${tab.toLowerCase()} applications match "${listQuery.trim()}".`
+                    : (filterJoiningClass ? `No ${tab.toLowerCase()} applications for ${filterJoiningClass}.` : `No ${tab.toLowerCase()} applications.`)}
                 </div>
               ) : (
                 displayData.map((item, idx) => (

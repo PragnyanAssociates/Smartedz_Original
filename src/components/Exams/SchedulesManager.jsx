@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { API_BASE_URL } from '../../apiConfig';
 import {
   Plus, Edit, Trash2, X, Eye, Loader2, ArrowLeft, CalendarDays,
-  Clock, MapPin, AlertTriangle, Star, ChevronDown, User, Search
+  Clock, MapPin, AlertTriangle, Star, ChevronDown, User, Search, Download
 } from 'lucide-react';
 
 // =====================================================================
@@ -64,6 +64,75 @@ const fmtDDMMYYYY = (iso) => {
   const [y, m, d] = iso.split('-');
   return d && m && y ? `${d}/${m}/${y}` : iso;
 };
+
+// --- Print / download: a clean A4 sheet staff can pin on the class wall -------
+const _esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function buildScheduleHtml(schedule) {
+  const isExternal = schedule.exam_type === 'External';
+  const rows = schedule.schedule_data || [];
+  const classLine = schedule.className ? `${schedule.className}${schedule.section ? ' - ' + schedule.section : ''}` : '';
+  const real = rows.filter(r => r.type !== 'special');
+  let dateRange = '';
+  if (real.length) {
+    const start = isExternal ? real[0].fromDate : real[0].date;
+    const end = isExternal ? real[real.length - 1].toDate : real[real.length - 1].date;
+    dateRange = end && end !== start ? `${start} \u2013 ${end}` : (start || '');
+  }
+
+  const head = isExternal
+    ? '<th>Exam Name</th><th>From</th><th>To</th>'
+    : '<th>Date</th><th>Subject</th><th>Time</th><th>Room</th>';
+  const colspan = isExternal ? 3 : 4;
+
+  const body = rows.map(r => {
+    if (r.type === 'special') {
+      return `<tr class="special"><td colspan="${colspan}"><strong>${_esc(r.mainText)}</strong>${r.subText ? `<div class="sub">${_esc(r.subText)}</div>` : ''}</td></tr>`;
+    }
+    if (isExternal) {
+      return `<tr><td>${_esc(r.examName)}</td><td>${_esc(r.fromDate || '-')}</td><td>${_esc(r.toDate || '-')}</td></tr>`;
+    }
+    return `<tr><td>${_esc(r.date)}</td><td>${_esc(r.subject)}</td><td>${_esc(r.time)}</td><td>${_esc(r.room || r.block || '-')}</td></tr>`;
+  }).join('');
+
+  const badge = isExternal ? 'Govt Schedule' : 'School Exam';
+  const sub = [classLine, schedule.subtitle, dateRange].filter(Boolean).map(_esc).join('  \u00b7  ');
+
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${_esc(schedule.title || 'Exam Schedule')}</title>
+  <style>
+    @page { size: A4 portrait; margin: 16mm; }
+    * { box-sizing: border-box; }
+    body { font-family: Arial, Helvetica, sans-serif; color:#1f2937; margin:0; }
+    .hdr { text-align:center; margin-bottom:18px; }
+    .badge { display:inline-block; font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:#1e3a8a; background:#eef2ff; border:1px solid #c7d2fe; padding:4px 12px; border-radius:999px; margin-bottom:10px; }
+    .hdr h1 { margin:0; font-size:30px; color:#111827; }
+    .hdr p { margin:8px 0 0; font-size:14px; color:#4b5563; font-weight:600; }
+    table { width:100%; border-collapse:collapse; margin-top:6px; }
+    thead { display: table-header-group; }
+    th { background:#1e3a8a; color:#fff; font-size:13px; text-transform:uppercase; letter-spacing:.04em; padding:12px 14px; border:1px solid #1e3a8a; text-align:left; }
+    td { font-size:15px; padding:12px 14px; border:1px solid #d4d4d8; }
+    tr { page-break-inside: avoid; }
+    tbody tr:nth-child(even) { background:#f6f8fc; }
+    tr.special td { text-align:center; background:#eef2ff; color:#1e3a8a; }
+    tr.special .sub { font-size:12px; color:#4f46e5; margin-top:2px; }
+    .foot { margin-top:16px; text-align:right; font-size:11px; color:#9ca3af; }
+  </style></head>
+  <body onload="window.focus();window.print();">
+    <div class="hdr">
+      <div class="badge">${badge}</div>
+      <h1>${_esc(schedule.title || 'Exam Schedule')}</h1>
+      ${sub ? `<p>${sub}</p>` : ''}
+    </div>
+    <table><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table>
+    <div class="foot">Generated ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}</div>
+  </body></html>`;
+}
+
+function openSchedulePrint(schedule) {
+  const w = window.open('', '_blank');
+  if (!w) { alert('Please allow pop-ups for this site to download / print.'); return; }
+  w.document.open(); w.document.write(buildScheduleHtml(schedule)); w.document.close();
+}
 
 export default function SchedulesManager({ canManage }) {
   const { user } = useAuth();
@@ -608,21 +677,30 @@ export function ScheduleDetailView({ schedule }) {
           </div>
         </div>
 
-        {/* Right Section: Creator and Time */}
-        {(schedule.created_by_name || schedule.created_at) && (
-          <div className="flex flex-col sm:items-end text-left sm:text-right gap-2 text-[11px] text-zinc-400 shrink-0 mt-2 sm:mt-0">
-            {schedule.created_by_name && (
-              <span className="inline-flex items-center gap-1.5">
-                <User className="size-3" /> {schedule.created_by_name}
-              </span>
-            )}
-            {schedule.created_at && (
-              <span className="inline-flex items-center gap-1.5">
-                <Clock className="size-3" /> {fmtIST(schedule.created_at)}
-              </span>
-            )}
-          </div>
-        )}
+        {/* Right Section: Download + creator / time (single responsive line) */}
+        <div className="flex flex-col items-start sm:items-end gap-2 shrink-0 mt-2 sm:mt-0">
+          <button onClick={() => openSchedulePrint(schedule)} title="Download / Print this schedule"
+            className="h-9 px-4 bg-primary hover:bg-primary/90 text-white rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors">
+            <Download className="size-3.5" /> Download
+          </button>
+          {(schedule.created_by_name || schedule.created_at) && (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-zinc-400 sm:justify-end">
+              {schedule.created_by_name && (
+                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <User className="size-3 shrink-0" /> {schedule.created_by_name}
+                </span>
+              )}
+              {schedule.created_by_name && schedule.created_at && (
+                <span className="text-zinc-300">·</span>
+              )}
+              {schedule.created_at && (
+                <span className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <Clock className="size-3 shrink-0" /> {fmtIST(schedule.created_at)}
+                </span>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="overflow-x-auto custom-scrollbar">

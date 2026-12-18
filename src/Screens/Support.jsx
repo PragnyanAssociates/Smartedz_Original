@@ -4,7 +4,7 @@ import { API_BASE_URL } from '../apiConfig';
 import { MODULES } from './Modules';
 import {
   LifeBuoy, Plus, X, Send, Image as ImageIcon, Loader2, ArrowLeft,
-  MessageSquare, CheckCircle2, RefreshCw, ShieldCheck, RotateCcw, Info, ChevronDown, Clock
+  MessageSquare, CheckCircle2, RefreshCw, ShieldCheck, RotateCcw, Info, ChevronDown, Clock, Search
 } from 'lucide-react';
 
 // =====================================================================
@@ -63,6 +63,16 @@ export default function Support() {
   const [loading, setLoading] = useState(true);
   const [openId, setOpenId] = useState(null);
   const [showNew, setShowNew] = useState(false);
+  const [query, setQuery] = useState('');
+
+  const visibleTickets = tickets.filter(t => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return (t.subject || '').toLowerCase().includes(q)
+      || moduleLabelOf(t.module).toLowerCase().includes(q)
+      || (t.assigned_name || '').toLowerCase().includes(q)
+      || String(t.id).includes(q);
+  });
 
   const loadTickets = useCallback(async () => {
     try {
@@ -92,9 +102,14 @@ export default function Support() {
             Raise a ticket and chat with the SmartEdz team about any part of the app.
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="relative flex-1 sm:w-64 sm:flex-none">
+            <Search className="size-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Search tickets..."
+              className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-9 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-colors shadow-sm" />
+          </div>
           <button onClick={loadTickets} title="Refresh"
-            className="h-9 px-3 bg-white border border-zinc-200 text-zinc-600 hover:text-primary hover:bg-zinc-50 rounded-md flex items-center justify-center transition-colors shadow-sm">
+            className="h-9 px-3 bg-white border border-zinc-200 text-zinc-600 hover:text-primary hover:bg-zinc-50 rounded-md flex items-center justify-center transition-colors shadow-sm shrink-0">
             <RefreshCw className="size-4" />
           </button>
           <button onClick={() => setShowNew(true)}
@@ -120,9 +135,14 @@ export default function Support() {
           <p className="text-zinc-500 text-sm font-medium">No tickets yet.</p>
           <p className="text-zinc-400 text-xs mt-1">Raise one and the SmartEdz team will get back to you here.</p>
         </div>
+      ) : visibleTickets.length === 0 ? (
+        <div className="bg-white p-12 rounded-lg ring-1 ring-black/5 border-dashed text-center flex flex-col items-center">
+          <MessageSquare className="size-10 text-zinc-300 mb-3" />
+          <p className="text-zinc-500 text-sm font-medium">No tickets match your search.</p>
+        </div>
       ) : (
         <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm divide-y divide-zinc-100 overflow-hidden">
-          {tickets.map(t => {
+          {visibleTickets.map(t => {
             const st = statusOf(t.status);
             return (
               <button key={t.id} onClick={() => setOpenId(t.id)}
@@ -263,6 +283,7 @@ function TicketChat({ ticketId, initialTicket = null, me, onBack }) {
   const [image, setImage] = useState('');
   const [sending, setSending] = useState(false);
   const [reopening, setReopening] = useState(false);
+  const [preview, setPreview] = useState(null); // full-screen image lightbox
   const scrollRef = useRef(null);
   const atBottomRef = useRef(true);     // is the view currently at the newest message?
   const firstLoadRef = useRef(true);    // first render of this ticket
@@ -410,7 +431,11 @@ function TicketChat({ ticketId, initialTicket = null, me, onBack }) {
                       {isDev && <ShieldCheck className="size-3" />}{m.sender_name || (isDev ? 'SmartEdz' : 'You')}
                     </div>
                   )}
-                  {m.image && <img src={m.image} alt="attachment" onLoad={pinIfBottom} className="rounded-md mb-1.5 max-h-56 ring-1 ring-black/10" />}
+                  {m.image && (
+                    <img src={m.image} alt="attachment" onLoad={pinIfBottom}
+                      onClick={() => setPreview(m.image)}
+                      className="rounded-md mb-1.5 max-h-56 ring-1 ring-black/10 cursor-zoom-in hover:ring-primary/40 hover:brightness-95 transition-all" />
+                  )}
                   {m.body && <p className="whitespace-pre-wrap leading-relaxed break-words">{m.body}</p>}
                   <div className={`text-[9px] mt-1 ${mine ? 'text-white/70' : 'text-zinc-400'}`}>{fmtWhen(m.created_at)}</div>
                 </div>
@@ -457,6 +482,18 @@ function TicketChat({ ticketId, initialTicket = null, me, onBack }) {
           </form>
         )}
       </div>
+
+      {preview && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200"
+          onClick={() => setPreview(null)}>
+          <button onClick={() => setPreview(null)}
+            className="absolute top-4 right-4 text-white/80 hover:text-white p-2 rounded-md hover:bg-white/10 transition-colors">
+            <X className="size-6" />
+          </button>
+          <img src={preview} alt="attachment" onClick={e => e.stopPropagation()}
+            className="max-w-full max-h-[90vh] rounded-lg object-contain shadow-2xl ring-1 ring-white/10" />
+        </div>
+      )}
     </div>
   );
 }

@@ -55,6 +55,7 @@ export default function ExamsManager({ canManage }) {
   // so there's nothing to refetch.
   const [classFilter, setClassFilter]     = useState('');
   const [subjectFilter, setSubjectFilter] = useState('');
+  const [search, setSearch]               = useState('');
 
   // -----------------------------------------------------------------
   const loadExams = useCallback(async () => {
@@ -114,10 +115,19 @@ export default function ExamsManager({ canManage }) {
     let list = exams;
     if (classFilter)   list = list.filter(e => String(e.class_id) === String(classFilter));
     if (subjectFilter) list = list.filter(e => String(e.subject_id) === String(subjectFilter));
+    const q = search.trim().toLowerCase();
+    if (q) list = list.filter(e =>
+      (e.title || '').toLowerCase().includes(q) ||
+      (e.className || '').toLowerCase().includes(q) ||
+      (e.section || '').toLowerCase().includes(q) ||
+      (e.subject_name || '').toLowerCase().includes(q) ||
+      (e.teacher_name || '').toLowerCase().includes(q) ||
+      (e.created_by_name || '').toLowerCase().includes(q)
+    );
     return list;
-  }, [exams, classFilter, subjectFilter]);
+  }, [exams, classFilter, subjectFilter, search]);
 
-  const hasActiveFilter = Boolean(classFilter || subjectFilter);
+  const hasActiveFilter = Boolean(classFilter || subjectFilter || search.trim());
 
   // -----------------------------------------------------------------
   const handleDelete = async (exam) => {
@@ -168,6 +178,7 @@ export default function ExamsManager({ canManage }) {
       {(exams.length > 0 || canManage) && (
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
           {exams.length > 0 ? (
+            <div className="flex flex-col sm:flex-row gap-3 w-full sm:w-auto sm:items-center">
             <div className="grid grid-cols-2 sm:flex sm:flex-row gap-3 w-full sm:w-auto">
               <div className="relative w-full sm:w-44">
                 <select value={classFilter} onChange={e => onClassFilterChange(e.target.value)}
@@ -187,11 +198,17 @@ export default function ExamsManager({ canManage }) {
                 <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
               {hasActiveFilter && (
-                <button onClick={() => { setClassFilter(''); setSubjectFilter(''); }}
+                <button onClick={() => { setClassFilter(''); setSubjectFilter(''); setSearch(''); }}
                   className="text-[11px] font-medium text-primary hover:underline self-center whitespace-nowrap col-span-2 sm:col-auto">
                   Reset
                 </button>
               )}
+            </div>
+            <div className="relative w-full sm:w-60">
+              <Search className="size-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search exams..."
+                className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-9 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-colors shadow-sm" />
+            </div>
             </div>
           ) : <span />}
 
@@ -215,7 +232,7 @@ export default function ExamsManager({ canManage }) {
             {hasActiveFilter ? 'No exams match these filters.' : 'No exams created yet.'}
           </p>
           {hasActiveFilter ? (
-            <button onClick={() => { setClassFilter(''); setSubjectFilter(''); }}
+            <button onClick={() => { setClassFilter(''); setSubjectFilter(''); setSearch(''); }}
               className="text-xs font-semibold text-primary hover:underline mt-2">
               Clear filters
             </button>
