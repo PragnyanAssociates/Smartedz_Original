@@ -359,6 +359,7 @@ function AlbumDetail({ albumTitle, onBack }) {
   const [filter, setFilter] = useState('all');
   const [selectedMedia, setSelectedMedia] = useState(null);
   const [downloading, setDownloading] = useState(false);
+  const [uploading, setUploading] = useState(false);
 
   const canEdit = can('Gallery', 'edit');
   const canDelete = can('Gallery', 'delete');
@@ -387,20 +388,22 @@ function AlbumDetail({ albumTitle, onBack }) {
   };
 
   const handleUpload = async (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-    const formData = new FormData();
-    formData.append('media', file);
-    formData.append('title', albumTitle);
-    formData.append('event_date', items[0]?.event_date || new Date().toISOString().split('T')[0]);
-    formData.append('institutionId', user.institutionId);
-    formData.append('adminId', user.id);
-
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+    setUploading(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/admin/gallery/upload`, { method: 'POST', body: formData });
+      const formData = new FormData();
+      files.forEach(f => formData.append('media', f));   // multiple files, one request
+      formData.append('title', albumTitle);
+      formData.append('event_date', items[0]?.event_date || new Date().toISOString().split('T')[0]);
+      formData.append('institutionId', user.institutionId);
+      formData.append('adminId', user.id);
+
+      const res = await fetch(`${API_BASE_URL}/admin/gallery/upload-multi`, { method: 'POST', body: formData });
       if (res.ok) fetchItems();
-      else alert('Upload failed. Size might be too large.');
+      else { const er = await res.json().catch(() => ({})); alert(er.error || 'Upload failed. A file may be too large (50 MB max each).'); }
     } catch (err) { alert('Network error'); }
+    finally { setUploading(false); e.target.value = ''; }   // reset so the same files can be re-picked
   };
 
   // Download just THIS album as a ZIP. The album's event year scopes the
@@ -459,9 +462,10 @@ function AlbumDetail({ albumTitle, onBack }) {
             {downloading ? 'Zipping...' : 'Download (ZIP)'}
           </button>
           {canEdit && (
-            <label className="h-9 w-full sm:w-auto bg-primary hover:bg-primary/90 text-white px-4 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer shadow-sm transition-colors shrink-0">
-              <Plus className="size-4" /> Add Media
-              <input type="file" accept="image/*,video/*" className="hidden" onChange={handleUpload} />
+            <label className={`h-9 w-full sm:w-auto bg-primary hover:bg-primary/90 text-white px-4 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-colors shrink-0 ${uploading ? 'opacity-70 cursor-wait pointer-events-none' : 'cursor-pointer'}`}>
+              {uploading ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
+              {uploading ? 'Uploading...' : 'Add Media'}
+              <input type="file" accept="image/*,video/*" multiple className="hidden" onChange={handleUpload} disabled={uploading} />
             </label>
           )}
         </div>
@@ -545,27 +549,27 @@ function Lightbox({ media, onClose }) {
 function CreateAlbumModal({ onCreated }) {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState({ title: '', date: new Date().toISOString().split('T')[0], file: null });
+  const [form, setForm] = useState({ title: '', date: new Date().toISOString().split('T')[0], files: [] });
   const [loading, setLoading] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!form.file) return alert('Select a cover photo/video');
+    if (!form.files.length) return alert('Select at least one photo or video.');
     setLoading(true);
     const formData = new FormData();
-    formData.append('media', form.file);
+    form.files.forEach(f => formData.append('media', f));   // one or many, in one request
     formData.append('title', form.title);
     formData.append('event_date', form.date);
     formData.append('institutionId', user.institutionId);
     formData.append('adminId', user.id);
 
     try {
-      const res = await fetch(`${API_BASE_URL}/admin/gallery/upload`, { method: 'POST', body: formData });
+      const res = await fetch(`${API_BASE_URL}/admin/gallery/upload-multi`, { method: 'POST', body: formData });
       if (res.ok) {
         setOpen(false);
         onCreated();
-        setForm({ title: '', date: new Date().toISOString().split('T')[0], file: null });
-      } else { alert('Upload failed'); }
+        setForm({ title: '', date: new Date().toISOString().split('T')[0], files: [] });
+      } else { const er = await res.json().catch(() => ({})); alert(er.error || 'Upload failed. A file may be too large (50 MB max each).'); }
     } catch (err) { alert('Failed to create'); }
     setLoading(false);
   };
@@ -593,8 +597,11 @@ function CreateAlbumModal({ onCreated }) {
                 <input type="date" required className="h-9 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40" value={form.date} onChange={e => setForm({...form, date: e.target.value})} />
               </div>
               <div>
-                <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider block mb-1.5">Cover Media <span className="text-accent">*</span></label>
-                <input type="file" required accept="image/*,video/*" className="w-full text-sm text-zinc-500 file:mr-4 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-primary/10 file:text-primary hover:file:bg-primary/20 cursor-pointer" onChange={e => setForm({...form, file: e.target.files[0]})} />
+                <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider block mb-1.5">Photos / Videos <span className="text-accent">*</span></label>
+                <input type="file" required multiple accept="image/*,video/*" className="w-full text-sm text-zinc-500 file:mr-4 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-primary/10 file:text-primary hover:file:bg-primary/20 cursor-pointer" onChange={e => setForm({...form, files: Array.from(e.target.files || [])})} />
+                {form.files.length > 0
+                  ? <p className="text-[10px] text-zinc-500 mt-1.5">{form.files.length} file{form.files.length === 1 ? '' : 's'} selected. The newest photo becomes the cover; add more inside the album anytime.</p>
+                  : <p className="text-[10px] text-zinc-400 mt-1.5">Pick one or many - you can select multiple photos and videos at once.</p>}
               </div>
               <div className="pt-2">
                 <button disabled={loading} type="submit" className="h-9 w-full bg-primary hover:bg-primary/90 disabled:bg-zinc-300 disabled:text-zinc-500 text-white rounded-md font-semibold text-xs flex items-center justify-center gap-2 shadow-sm transition-colors">

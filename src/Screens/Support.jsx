@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useLayoutEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { API_BASE_URL } from '../apiConfig';
 import { MODULES } from './Modules';
@@ -264,6 +264,9 @@ function TicketChat({ ticketId, me, onBack }) {
   const [sending, setSending] = useState(false);
   const [reopening, setReopening] = useState(false);
   const scrollRef = useRef(null);
+  const atBottomRef = useRef(true);     // is the view currently at the newest message?
+  const firstLoadRef = useRef(true);    // first render of this ticket
+  const forceBottomRef = useRef(false); // force a jump to bottom (open / send / reopen)
 
   const loadAll = useCallback(async (scroll = false) => {
     try {
@@ -275,12 +278,37 @@ function TicketChat({ ticketId, me, onBack }) {
       const m = await mRes.json();
       if (tRes.ok) setTicket(t);
       if (mRes.ok) setMessages(Array.isArray(m) ? m : []);
-      if (scroll) setTimeout(() => scrollRef.current?.scrollTo(0, scrollRef.current.scrollHeight), 60);
+      if (scroll) forceBottomRef.current = true;
     } catch (e) { console.error(e); }
   }, [ticketId]);
 
   useEffect(() => { loadAll(true); }, [loadAll]);
   useEffect(() => { const iv = setInterval(() => loadAll(false), 4000); return () => clearInterval(iv); }, [loadAll]);
+
+  // Chat-style scrolling (WhatsApp / Telegram): open straight at the newest
+  // message with NO visible jump (we position before paint), and auto-follow
+  // new messages only while the user is already at the bottom.
+  const onScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    atBottomRef.current = (el.scrollHeight - el.scrollTop - el.clientHeight) < 80;
+  };
+  const pinIfBottom = () => {
+    const el = scrollRef.current;
+    if (el && atBottomRef.current) el.scrollTop = el.scrollHeight;
+  };
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (firstLoadRef.current || forceBottomRef.current) {
+      el.scrollTop = el.scrollHeight;                     // instant, before paint
+      firstLoadRef.current = false;
+      forceBottomRef.current = false;
+      atBottomRef.current = true;
+    } else if (atBottomRef.current) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }
+  }, [messages]);
 
   const closed = ticket?.status === 'closed';
   const st = statusOf(ticket?.status);
@@ -306,6 +334,7 @@ function TicketChat({ ticketId, me, onBack }) {
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error || 'Could not send.');
       setText(''); setImage('');
+      atBottomRef.current = true;
       await loadAll(true);
     } catch (e2) { alert(e2.message); }
     setSending(false);
@@ -343,7 +372,7 @@ function TicketChat({ ticketId, me, onBack }) {
           <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase tracking-wider ring-1 ring-inset shrink-0 ${st.cls}`}>{st.label}</span>
         </div>
 
-        <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-4 sm:p-5 space-y-3 bg-zinc-50/40">
+        <div ref={scrollRef} onScroll={onScroll} className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-4 sm:p-5 space-y-3 bg-zinc-50/40">
           {messages.length === 0 && (<p className="text-center text-xs text-zinc-400 italic py-8">No messages yet.</p>)}
           {messages.map(m => {
             if (m.sender_side === 'system') {
@@ -365,7 +394,7 @@ function TicketChat({ ticketId, me, onBack }) {
                       {isDev && <ShieldCheck className="size-3" />}{m.sender_name || (isDev ? 'SmartEdz' : 'You')}
                     </div>
                   )}
-                  {m.image && <img src={m.image} alt="attachment" className="rounded-md mb-1.5 max-h-56 ring-1 ring-black/10" />}
+                  {m.image && <img src={m.image} alt="attachment" onLoad={pinIfBottom} className="rounded-md mb-1.5 max-h-56 ring-1 ring-black/10" />}
                   {m.body && <p className="whitespace-pre-wrap leading-relaxed break-words">{m.body}</p>}
                   <div className={`text-[9px] mt-1 ${mine ? 'text-white/70' : 'text-zinc-400'}`}>{fmtWhen(m.created_at)}</div>
                 </div>

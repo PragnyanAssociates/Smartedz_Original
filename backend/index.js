@@ -7675,6 +7675,59 @@ app.post('/api/admin/gallery/upload', galleryUpload.single('media'), async (req,
     }
 });
 
+// --- 19.3b Upload MANY media at once -> one row per file -------------
+//   Same album (title + event_date) for every file in the batch. Only a
+//   genuinely new album fires a single "new album" notification. Each file
+//   is still capped at 50 MB by the multer limit above.
+app.post('/api/admin/gallery/upload-multi', galleryUpload.array('media', 50), async (req, res) => {
+    const institutionId = req.auth.institutionId;
+    const adminId = req.auth.userId;
+    const { title, event_date } = req.body;
+    if (!req.files || req.files.length === 0) return res.status(400).json({ error: 'No files uploaded' });
+
+    try {
+        // Was this album brand new BEFORE this batch? (so we notify once).
+        let isNewAlbum = false;
+        try {
+            const [exist] = await db.execute(
+                'SELECT COUNT(*) AS c FROM gallery WHERE institutionId = ? AND title = ?',
+                [institutionId, title]
+            );
+            isNewAlbum = !exist.length || Number(exist[0].c) === 0;
+        } catch (_) { isNewAlbum = false; }
+
+        let firstId = null;
+        const insertIds = [];
+        for (const file of req.files) {
+            const mime = file.mimetype || 'application/octet-stream';
+            const file_type = mime.startsWith('image') ? 'photo' : 'video';
+            const [result] = await db.execute(
+                `INSERT INTO gallery
+                   (institutionId, title, file_path, file_data, mime_type, file_type, event_date, created_by)
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+                [institutionId, title, null, file.buffer, mime, file_type, event_date, adminId]
+            );
+            if (firstId == null) firstId = result.insertId;
+            insertIds.push(result.insertId);
+        }
+
+        if (isNewAlbum) {
+            try {
+                const recipients = await allActiveUserIds(institutionId);
+                await createNotifications({
+                    institutionId, recipientIds: recipients, type: 'gallery',
+                    title: 'New gallery album', body: title,
+                    link: 'Gallery', entity_id: firstId, actor_id: adminId
+                });
+            } catch (e) { console.warn('[notify gallery]', e.message); }
+        }
+
+        res.json({ success: true, count: insertIds.length, insertIds });
+    } catch (err) {
+        res.status(500).json({ error: err.message });
+    }
+});
+
 // --- 19.4 Stream a single media item (image OR video) ----------------
 app.get('/api/admin/gallery/media/:id', async (req, res) => {
     try {
