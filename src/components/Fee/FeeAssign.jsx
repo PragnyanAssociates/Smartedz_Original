@@ -12,9 +12,23 @@ const NEW = '__new__';
 
 export default function FeeAssign({ data, fetchData, user, canEdit = true, years = [], yearId, setYearId, yearName, isActiveYear = true }) {
   const classes = data.classes || [];
-  const [activeClass, setActiveClass] = useState('');
-  const [sub, setSub]                 = useState('annual');
-  const [otherTitle, setOtherTitle]   = useState(null);
+  const SS = {
+    class: 'smartedz:feeAssign:class',
+    sub:   'smartedz:feeAssign:sub',
+    other: 'smartedz:feeAssign:otherTitle',
+  };
+  const ssGet = (k) => { try { return sessionStorage.getItem(k); } catch { return null; } };
+  const [activeClass, setActiveClass] = useState(() => ssGet(SS.class) || '');
+  const [sub, setSub]                 = useState(() => ssGet(SS.sub) || 'annual');
+  const [otherTitle, setOtherTitle]   = useState(() => ssGet(SS.other));
+
+  // Keep the current spot (which tab, which Other fee, which class) across the
+  // brief unmount that a data refresh causes, so saving/renaming stays here.
+  useEffect(() => { try { sessionStorage.setItem(SS.sub, sub); } catch {} }, [sub]);
+  useEffect(() => { try { if (activeClass) sessionStorage.setItem(SS.class, String(activeClass)); } catch {} }, [activeClass]);
+  useEffect(() => {
+    try { if (otherTitle == null) sessionStorage.removeItem(SS.other); else sessionStorage.setItem(SS.other, otherTitle); } catch {}
+  }, [otherTitle]);
 
   useEffect(() => {
     if (classes.length === 0) return;
