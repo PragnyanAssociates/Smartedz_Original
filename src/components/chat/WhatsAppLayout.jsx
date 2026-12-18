@@ -25,6 +25,14 @@ const WhatsAppLayout = () => {
     const [isViewingSettings, setIsViewingSettings] = useState(false); 
     const [loading, setLoading] = useState(true);
     const socketRef = useRef(null);
+    const selectedGroupRef = useRef(null);
+    useEffect(() => { selectedGroupRef.current = selectedGroup; }, [selectedGroup]);
+
+    // Clear a group's unread badge immediately (optimistic), like WhatsApp -
+    // no waiting for the next server refresh.
+    const clearUnread = useCallback((groupId) => {
+        setGroups(prev => prev.map(g => g.id === groupId ? { ...g, unread_count: 0 } : g));
+    }, []);
 
     const fetchGroups = useCallback(async () => {
         if (!hasReadAccess || !user?.id || !user?.institutionId) return;
@@ -32,9 +40,13 @@ const WhatsAppLayout = () => {
             const res = await apiClient.get('/groups', {
                 params: { userId: user.id, instId: user.institutionId }
             });
-            setGroups(res.data);
-            if (selectedGroup) {
-                const updatedTarget = res.data.find(g => g.id === selectedGroup.id);
+            const sel = selectedGroupRef.current;
+            // Keep the open group's badge cleared so a background refresh can't
+            // momentarily re-show a count for the chat you're already viewing.
+            const list = sel ? res.data.map(g => g.id === sel.id ? { ...g, unread_count: 0 } : g) : res.data;
+            setGroups(list);
+            if (sel) {
+                const updatedTarget = list.find(g => g.id === sel.id);
                 if (updatedTarget) setSelectedGroup(updatedTarget);
             }
         } catch (error) {
@@ -65,6 +77,7 @@ const WhatsAppLayout = () => {
         setSelectedGroup(group);
         setIsCreatingGroup(false);
         setIsViewingSettings(false);
+        clearUnread(group.id);   // badge disappears instantly, like WhatsApp
     };
 
     const handleBackToList = () => {
@@ -168,6 +181,7 @@ const WhatsAppLayout = () => {
                             onBack={handleBackToList}
                             isEmbedded={true}
                             onOpenSettings={() => setIsViewingSettings(true)}
+                            onSeen={clearUnread}
                         />
                     ) : (
                         <div className="hidden lg:flex flex-col items-center justify-center h-full bg-zinc-50 border-b-[6px] border-primary">

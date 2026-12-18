@@ -12080,7 +12080,8 @@ app.get('/api/groups/:groupId/history', async (req, res) => {
         `);
 
         const [lastSeen] = await db.execute(
-            'SELECT last_seen_timestamp FROM group_last_seen WHERE group_id = ? AND user_id = ?',
+            `SELECT DATE_FORMAT(last_seen_timestamp, '%Y-%m-%dT%H:%i:%sZ') AS last_seen_timestamp
+               FROM group_last_seen WHERE group_id = ? AND user_id = ?`,
             [groupId, userId]
         );
 
@@ -12364,6 +12365,7 @@ io.on('connection', (socket) => {
         console.log(`User disconnected: ${socket.id}`);
     });
 });
+
 
 
 

@@ -78,7 +78,7 @@ export default function Support() {
   useEffect(() => { const iv = setInterval(loadTickets, 15000); return () => clearInterval(iv); }, [loadTickets]);
 
   if (openId) {
-    return <TicketChat ticketId={openId} me={user} onBack={() => { setOpenId(null); loadTickets(); }} />;
+    return <TicketChat ticketId={openId} initialTicket={tickets.find(t => String(t.id) === String(openId)) || null} me={user} onBack={() => { setOpenId(null); loadTickets(); }} />;
   }
 
   return (
@@ -256,8 +256,8 @@ function NewTicketModal({ onClose, onCreated }) {
   );
 }
 
-function TicketChat({ ticketId, me, onBack }) {
-  const [ticket, setTicket] = useState(null);
+function TicketChat({ ticketId, initialTicket = null, me, onBack }) {
+  const [ticket, setTicket] = useState(initialTicket);
   const [messages, setMessages] = useState([]);
   const [text, setText] = useState('');
   const [image, setImage] = useState('');
@@ -267,6 +267,9 @@ function TicketChat({ ticketId, me, onBack }) {
   const atBottomRef = useRef(true);     // is the view currently at the newest message?
   const firstLoadRef = useRef(true);    // first render of this ticket
   const forceBottomRef = useRef(false); // force a jump to bottom (open / send / reopen)
+  const [loaded, setLoaded] = useState(false); // first fetch done (avoids an empty flash)
+  const msgSigRef = useRef('');         // signature of the rendered messages
+  const ticketSigRef = useRef('');      // signature of the rendered ticket
 
   const loadAll = useCallback(async (scroll = false) => {
     try {
@@ -276,9 +279,18 @@ function TicketChat({ ticketId, me, onBack }) {
       ]);
       const t = await tRes.json();
       const m = await mRes.json();
-      if (tRes.ok) setTicket(t);
-      if (mRes.ok) setMessages(Array.isArray(m) ? m : []);
+      if (tRes.ok && t) {
+        const tsig = `${t.status}|${t.assigned_to}|${t.subject}|${t.last_activity_at}`;
+        if (tsig !== ticketSigRef.current) { ticketSigRef.current = tsig; setTicket(t); }
+      }
+      if (mRes.ok) {
+        const arr = Array.isArray(m) ? m : [];
+        // Only re-render the thread when it really changed (count + newest id).
+        const msig = `${arr.length}:${arr.length ? arr[arr.length - 1].id : 0}`;
+        if (msig !== msgSigRef.current) { msgSigRef.current = msig; setMessages(arr); }
+      }
       if (scroll) forceBottomRef.current = true;
+      setLoaded(true);   // same-value sets after the first are no-ops (no re-render)
     } catch (e) { console.error(e); }
   }, [ticketId]);
 
@@ -365,7 +377,7 @@ function TicketChat({ ticketId, me, onBack }) {
             </div>
             <p className="text-[11px] text-zinc-500 mt-0.5 flex items-center gap-1.5 flex-wrap">
               <span className="font-medium text-zinc-600">{moduleLabelOf(ticket?.module)}</span>
-              {ticket?.assigned_developer?.name && <span>· with {ticket.assigned_developer.name}</span>}
+              {(ticket?.assigned_developer?.name || ticket?.assigned_name) && <span> with {ticket.assigned_developer?.name || ticket.assigned_name}</span>}
               {ticket?.created_at && <span className="inline-flex items-center gap-1"><Clock className="size-3" /> opened {ago(ticket.created_at)}</span>}
             </p>
           </div>
@@ -373,8 +385,12 @@ function TicketChat({ ticketId, me, onBack }) {
         </div>
 
         <div ref={scrollRef} onScroll={onScroll} className="flex-1 min-h-0 overflow-y-auto custom-scrollbar p-4 sm:p-5 space-y-3 bg-zinc-50/40">
-          {messages.length === 0 && (<p className="text-center text-xs text-zinc-400 italic py-8">No messages yet.</p>)}
-          {messages.map(m => {
+          {!loaded ? (
+            <div className="h-full flex items-center justify-center"><Loader2 className="animate-spin size-6 text-primary" /></div>
+          ) : messages.length === 0 ? (
+            <p className="text-center text-xs text-zinc-400 italic py-8">No messages yet.</p>
+          ) : null}
+          {loaded && messages.map(m => {
             if (m.sender_side === 'system') {
               return (
                 <div key={m.id} className="flex justify-center">

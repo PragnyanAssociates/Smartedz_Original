@@ -36,6 +36,19 @@ const IMAGE_SKIP_BELOW = 400 * 1024;         // already small - send as-is
 
 const getLocalISOString = () => new Date().toISOString();
 
+// Parse a server timestamp to a UTC millisecond value. Message timestamps come
+// tagged with 'Z', but last_seen can arrive as a bare "YYYY-MM-DD HH:MM:SS"
+// (no zone) which the browser would wrongly read as LOCAL time - making read
+// messages look unread in non-UTC time zones (e.g. IST). Tag it as UTC first.
+const toUtcMs = (v) => {
+  if (!v) return NaN;
+  let str = String(v);
+  if (/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}/.test(str) && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(str)) {
+    str = str.replace(' ', 'T') + 'Z';
+  }
+  return new Date(str).getTime();
+};
+
 const formatDateSeparator = (dateString) => {
   const messageDate = new Date(dateString);
   const today = new Date(); const yesterday = new Date(); yesterday.setDate(yesterday.getDate() - 1);
@@ -116,7 +129,7 @@ const ProgressRing = ({ value = 0 }) => {
   );
 };
 
-const GroupChatScreen = ({ providedGroup, onBack, isEmbedded = false, onOpenSettings }) => {
+const GroupChatScreen = ({ providedGroup, onBack, isEmbedded = false, onOpenSettings, onSeen }) => {
   const { user } = useAuth();
   const navigate = useNavigate(); 
   
@@ -188,19 +201,35 @@ const GroupChatScreen = ({ providedGroup, onBack, isEmbedded = false, onOpenSett
     }
   }, [providedGroup]);
 
-  // Abort everything still uploading when the screen goes away.
+  // Abort everything still uploading when the screen goes away, and do a final
+  // "seen" so the badge is correct the moment you leave.
   useEffect(() => () => {
     uploadControllersRef.current.forEach(c => { try { c.abort(); } catch (_) {} });
     uploadControllersRef.current.clear();
     pendingUploadsRef.current.clear();
+    try { markAsSeenRef.current?.(); } catch (_) {}
   }, []);
 
   const markAsSeen = useCallback(async () => {
     if (!group?.id || !user?.id) return;
     try {
         await apiClient.post(`/groups/${group.id}/seen`, { userId: user.id });
+        onSeen?.(group.id);   // clear the list badge instantly
     } catch (error) {}
-  }, [group.id, user?.id]);
+  }, [group.id, user?.id, onSeen]);
+
+  // Kept in a ref so the socket effect (tied to [group.id] only) can mark a
+  // live message seen without re-subscribing.
+  const markAsSeenRef = useRef(markAsSeen);
+  useEffect(() => { markAsSeenRef.current = markAsSeen; }, [markAsSeen]);
+
+  // Is the view near the newest message? Avoids yanking a reader who has
+  // scrolled up when a new message lands.
+  const isNearBottom = () => {
+    const el = messagesContainerRef.current;
+    if (!el) return true;
+    return el.scrollHeight - el.scrollTop - el.clientHeight < 150;
+  };
 
  // Replace the details useEffect with this:
 useEffect(() => {
@@ -314,7 +343,15 @@ useEffect(() => {
             if (prev.some(m => m.id && String(m.id) === String(msg.id))) return prev;
             return [...prev, { ...msg, id_confirmed: true }];
         });
-        setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
+        const mine = String(msg.user_id) === String(user?.id);
+        // A message from someone else, seen while this chat is open, counts as
+        // read - so the list badge never lights up for the chat you're viewing,
+        // and it won't re-appear as "unread" next time you open it.
+        if (!mine) markAsSeenRef.current?.();
+        // Follow to the newest message only if already near the bottom.
+        if (mine || isNearBottom()) {
+            setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
+        }
     });
 
     socket.on("messageDeleted", ({ messageId, deletedBy }) => {
@@ -356,7 +393,7 @@ useEffect(() => {
       const messageDate = new Date(message.timestamp).toLocaleDateString();
       if (messageDate !== lastDate) { processed.push({ type: 'date', id: `date-${messageDate}`, date: formatDateSeparator(message.timestamp) }); lastDate = messageDate; }
       if (!unreadBannerAdded && lastSeenTime && message.user_id !== user?.id) {
-         if (new Date(message.timestamp).getTime() > new Date(lastSeenTime).getTime()) { processed.push({ type: 'unread_banner', id: 'unread-banner' }); unreadBannerAdded = true; }
+         if (toUtcMs(message.timestamp) > toUtcMs(lastSeenTime)) { processed.push({ type: 'unread_banner', id: 'unread-banner' }); unreadBannerAdded = true; }
       }
       processed.push({ ...message, type: 'message' });
     });
