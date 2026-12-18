@@ -77,6 +77,28 @@ export default function Sidebar({ activeTab, setActiveTab, isMobileOpen, setIsMo
     return () => { active = false; clearInterval(t); };
   }, [user?.id]);
 
+  // Real-time bell badge: the Notifications screen (and anywhere a read /
+  // delete happens) broadcasts 'smartedz:notifications-updated'. We apply the
+  // new count the instant it fires — no waiting for the 30s poll or a refresh.
+  //   • event carries { unreadCount } -> set it straight away (zero lag)
+  //   • event carries no detail       -> re-fetch the authoritative count
+  useEffect(() => {
+    if (!user?.id) return;
+    const onPing = (e) => {
+      const n = e?.detail?.unreadCount;
+      if (typeof n === 'number') {
+        setUnreadCount(Math.max(0, n));
+      } else {
+        fetch(`${API_BASE_URL}/notifications/${user.id}/unread-count`)
+          .then(r => r.json())
+          .then(d => setUnreadCount(d.count || 0))
+          .catch(() => { /* silent */ });
+      }
+    };
+    window.addEventListener('smartedz:notifications-updated', onPing);
+    return () => window.removeEventListener('smartedz:notifications-updated', onPing);
+  }, [user?.id]);
+
   const handleTabClick = (id) => {
     setActiveTab(id);
     setIsMobileOpen(false);
