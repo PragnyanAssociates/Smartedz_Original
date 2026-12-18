@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom"; 
 import { useAuth } from "../../context/AuthContext.jsx";
@@ -157,6 +157,7 @@ const GroupChatScreen = ({ providedGroup, onBack, isEmbedded = false, onOpenSett
   const [videoErrors, setVideoErrors] = useState({});
   const [isGroupMenuVisible, setGroupMenuVisible] = useState(false);
   const [fullScreenImage, setFullScreenImage] = useState(null);
+  const [listReady, setListReady] = useState(false); // hidden until positioned at the right message
 
   const socketRef = useRef(null);
   const messagesEndRef = useRef(null);
@@ -193,6 +194,7 @@ const GroupChatScreen = ({ providedGroup, onBack, isEmbedded = false, onOpenSett
       setEditingMessage(null);
       setPage(1);
       setHasMore(true);
+      setListReady(false);
       initialLoadDone.current = false;
       // Switching groups abandons any transfer still in flight.
       uploadControllersRef.current.forEach(c => { try { c.abort(); } catch (_) {} });
@@ -406,20 +408,30 @@ useEffect(() => {
     [messages]
   );
 
-  useEffect(() => {
+  // Position the view BEFORE the browser paints, so the chat opens straight at
+  // the unread divider (if any) or the latest message - no visible top->bottom
+  // jump. Media bubbles use fixed sizes, so heights don't shift as they load.
+  useLayoutEffect(() => {
     if (loading) return;
-    if (isPaginationLoadRef.current && messagesContainerRef.current) {
-        const newScrollHeight = messagesContainerRef.current.scrollHeight;
-        const diff = newScrollHeight - prevScrollHeightRef.current;
-        messagesContainerRef.current.scrollTop = diff;
+    const container = messagesContainerRef.current;
+    if (!container) { setListReady(true); return; }
+
+    // Keep the scroll anchored when older pages are prepended.
+    if (isPaginationLoadRef.current) {
+        const diff = container.scrollHeight - prevScrollHeightRef.current;
+        container.scrollTop = diff;
         isPaginationLoadRef.current = false;
-    } else if (!initialLoadDone.current && processedData.length > 0) {
-        setTimeout(() => {
+        return;
+    }
+
+    if (!initialLoadDone.current) {
+        if (processedData.length > 0) {
             const bannerElement = document.getElementById('unread-banner');
             if (bannerElement) bannerElement.scrollIntoView({ behavior: 'auto', block: 'center' });
-            else messagesEndRef.current?.scrollIntoView({ behavior: 'auto' });
-        }, 150);
+            else container.scrollTop = container.scrollHeight;
+        }
         initialLoadDone.current = true;
+        setListReady(true);
     }
   }, [messages, loading, processedData]);
 
@@ -994,7 +1006,7 @@ useEffect(() => {
         {loading ? (
             <div className="flex items-center justify-center h-full"><Loader2 className="size-8 animate-spin text-primary" /></div>
         ) : (
-            <div className="flex flex-col py-4 relative z-10">
+            <div className={`flex flex-col py-4 relative z-10 ${listReady ? 'opacity-100' : 'opacity-0'}`}>
                 {processedData.length > 0 ? (
                     processedData.map(renderMessageItem)
                 ) : (

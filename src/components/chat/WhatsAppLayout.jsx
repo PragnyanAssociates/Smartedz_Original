@@ -177,6 +177,7 @@ const WhatsAppLayout = () => {
                         />
                     ) : selectedGroup ? (
                         <GroupChatScreen
+                            key={selectedGroup.id}
                             providedGroup={selectedGroup}
                             onBack={handleBackToList}
                             isEmbedded={true}

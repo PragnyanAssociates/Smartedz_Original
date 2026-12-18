@@ -31,8 +31,10 @@ const DELETE_AFTER_DAYS = 30;
 // Broadcast so the header bell (unread badge) can refresh immediately,
 // instead of waiting for its next poll.
 const NOTIF_EVENT = 'smartedz:notifications-updated';
-const pingBadge = () => {
-  try { window.dispatchEvent(new CustomEvent(NOTIF_EVENT)); } catch (e) { /* no-op */ }
+const pingBadge = (detail) => {
+  try {
+    window.dispatchEvent(detail != null ? new CustomEvent(NOTIF_EVENT, { detail }) : new CustomEvent(NOTIF_EVENT));
+  } catch (e) { /* no-op */ }
 };
 
 // Per-type icon + colour. Unknown types fall back to a generic bell.
@@ -182,10 +184,15 @@ export default function NotificationsScreen({ onNavigate }) {
   });
 
   const markRead = async (id) => {
+    const wasUnread = items.some(n => n.id === id && !n.is_read);
+    if (!wasUnread) return;
+    const newUnread = Math.max(0, unreadCount - 1);
     setItems(prev => prev.map(n => n.id === id ? { ...n, is_read: 1 } : n));
-    pingBadge();
-    try { await fetch(`${API_BASE_URL}/notifications/${id}/read`, { method: 'PUT' }); }
-    catch (e) { console.error(e); }
+    pingBadge({ unreadCount: newUnread });   // instant: badge drops right away
+    try {
+      await fetch(`${API_BASE_URL}/notifications/${id}/read`, { method: 'PUT' });
+      pingBadge({ unreadCount: newUnread }); // confirm once the server agrees (accurate)
+    } catch (e) { console.error(e); }
   };
 
   const handleClick = async (n) => {
@@ -198,18 +205,24 @@ export default function NotificationsScreen({ onNavigate }) {
     if (!user?.id) return;
     setBusy(true);
     setItems(prev => prev.map(n => ({ ...n, is_read: 1 })));
-    pingBadge();
-    try { await fetch(`${API_BASE_URL}/notifications/${user.id}/read-all`, { method: 'PUT' }); }
-    catch (e) { console.error(e); }
+    pingBadge({ unreadCount: 0 });
+    try {
+      await fetch(`${API_BASE_URL}/notifications/${user.id}/read-all`, { method: 'PUT' });
+      pingBadge({ unreadCount: 0 });
+    } catch (e) { console.error(e); }
     setBusy(false);
   };
 
   const remove = async (e, id) => {
     e.stopPropagation();
+    const wasUnread = items.some(n => n.id === id && !n.is_read);
+    const newUnread = wasUnread ? Math.max(0, unreadCount - 1) : unreadCount;
     setItems(prev => prev.filter(n => n.id !== id));
-    pingBadge();
-    try { await fetch(`${API_BASE_URL}/notifications/${id}`, { method: 'DELETE' }); }
-    catch (err) { console.error(err); }
+    pingBadge({ unreadCount: newUnread });
+    try {
+      await fetch(`${API_BASE_URL}/notifications/${id}`, { method: 'DELETE' });
+      pingBadge({ unreadCount: newUnread });
+    } catch (err) { console.error(err); }
   };
 
   // Bulk delete everything older than 30 days (alternative to row-by-row).
