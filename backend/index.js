@@ -13750,10 +13750,13 @@ app.post('/api/fees/other-fee/rename', async (req, res) => {
       return res.status(400).json({ error: 'You can only rename fees for the active academic year.' });
     }
 
-    // Block a clash with a DIFFERENT existing Other fee of that name.
+    // Block a clash with a DIFFERENT existing Other fee of that name. The
+    // `title <> old_title` guard excludes the fee being renamed itself, so a
+    // case-only change (e.g. "Books Fee" -> "BOOKS FEE") is allowed even though
+    // MySQL compares titles case-insensitively.
     const [clash] = await db.execute(
-      "SELECT id FROM fee_class_plans WHERE institutionId = ? AND (academic_year_id <=> ?) AND fee_category = 'other' AND title = ? LIMIT 1",
-      [institutionId, academic_year_id ?? null, newT]
+      "SELECT id FROM fee_class_plans WHERE institutionId = ? AND (academic_year_id <=> ?) AND fee_category = 'other' AND title = ? AND title <> ? LIMIT 1",
+      [institutionId, academic_year_id ?? null, newT, oldT]
     );
     if (clash.length) {
       return res.status(400).json({ error: `A fee named "${newT}" already exists. Please pick a different name.` });
