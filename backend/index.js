@@ -8116,6 +8116,11 @@ function _istDate() {
     return new Date(Date.now() + 5.5 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
+// Yesterday's date in IST — used to bound how far back usage can be changed.
+function _istYesterday() {
+    return new Date(Date.now() + 5.5 * 3600 * 1000 - 86400000).toISOString().slice(0, 10);
+}
+
 // Fire-and-forget activity logger. Never throws into the caller.
 async function logKitchenActivity({ institutionId, user_id, action, area, entity_id, detail, activity_date }) {
     try {
@@ -8419,6 +8424,93 @@ app.post('/api/admin/kitchen/usage', async (req, res) => {
         res.status(201).json({ success: true });
     } catch (err) {
         await conn.rollback();
+        res.status(500).json({ error: err.message });
+    } finally { conn.release(); }
+});
+
+// --- 21.4b Edit a usage entry (recalculates the provision's remaining) 
+//     Changing how much was used adjusts the provision stock by the
+//     difference. Only today or yesterday (IST) can be edited.
+app.put('/api/admin/kitchen/usage/:id', async (req, res) => {
+    const usageId = parseInt(req.params.id, 10);
+    const newUsed = Number(req.body.quantityUsed);
+    if (!usageId) return res.status(400).json({ error: 'usage id is required.' });
+    if (isNaN(newUsed) || newUsed <= 0) return res.status(400).json({ error: 'Quantity used must be greater than 0.' });
+
+    const conn = await db.getConnection();
+    try {
+        const [rows] = await conn.execute(
+            `SELECT u.id, u.institutionId, u.inventory_id, u.quantity_used, u.usage_date,
+                    i.item_name, i.unit, i.total_quantity, i.quantity_remaining
+               FROM kitchen_usage u
+               JOIN kitchen_inventory i ON i.id = u.inventory_id
+              WHERE u.id = ?`, [usageId]);
+        if (rows.length === 0) return res.status(404).json({ error: 'Usage entry not found.' });
+        const row = rows[0];
+        if (!sameTenant(req, row.institutionId)) return res.status(403).json({ error: 'This entry belongs to another institution.' });
+        if (row.usage_date !== _istDate() && row.usage_date !== _istYesterday()) {
+            return res.status(403).json({ error: 'Usage can only be edited for today or yesterday.' });
+        }
+
+        const oldUsed   = Number(row.quantity_used) || 0;
+        const delta     = newUsed - oldUsed;                 // +ve: used more, -ve: returned stock
+        const total     = Number(row.total_quantity) || 0;
+        const remaining = Number(row.quantity_remaining) || 0;
+        const newRemaining = Math.min(total, Math.max(0, remaining - delta));
+
+        await conn.beginTransaction();
+        await conn.execute('UPDATE kitchen_inventory SET quantity_remaining = ? WHERE id = ?', [newRemaining, row.inventory_id]);
+        await conn.execute('UPDATE kitchen_usage SET quantity_used = ? WHERE id = ?', [newUsed, usageId]);
+        await conn.commit();
+
+        logKitchenActivity({ institutionId: row.institutionId, user_id: req.auth.userId, action: 'usage_edited', area: 'kitchen',
+            entity_id: row.inventory_id, detail: `Edited usage of ${row.item_name} to ${newUsed} ${row.unit || ''}`.trim(), activity_date: row.usage_date });
+
+        res.json({ success: true });
+    } catch (err) {
+        try { await conn.rollback(); } catch (e) {}
+        res.status(500).json({ error: err.message });
+    } finally { conn.release(); }
+});
+
+// --- 21.4c Delete a usage entry (returns the quantity to the provision) 
+//     Removing a usage puts that amount back into the provision stock.
+//     Only today or yesterday (IST) can be deleted.
+app.delete('/api/admin/kitchen/usage/:id', async (req, res) => {
+    const usageId = parseInt(req.params.id, 10);
+    if (!usageId) return res.status(400).json({ error: 'usage id is required.' });
+
+    const conn = await db.getConnection();
+    try {
+        const [rows] = await conn.execute(
+            `SELECT u.id, u.institutionId, u.inventory_id, u.quantity_used, u.usage_date,
+                    i.item_name, i.unit, i.total_quantity, i.quantity_remaining
+               FROM kitchen_usage u
+               JOIN kitchen_inventory i ON i.id = u.inventory_id
+              WHERE u.id = ?`, [usageId]);
+        if (rows.length === 0) return res.status(404).json({ error: 'Usage entry not found.' });
+        const row = rows[0];
+        if (!sameTenant(req, row.institutionId)) return res.status(403).json({ error: 'This entry belongs to another institution.' });
+        if (row.usage_date !== _istDate() && row.usage_date !== _istYesterday()) {
+            return res.status(403).json({ error: 'Usage can only be deleted for today or yesterday.' });
+        }
+
+        const used      = Number(row.quantity_used) || 0;
+        const total     = Number(row.total_quantity) || 0;
+        const remaining = Number(row.quantity_remaining) || 0;
+        const newRemaining = Math.min(total, remaining + used);
+
+        await conn.beginTransaction();
+        await conn.execute('UPDATE kitchen_inventory SET quantity_remaining = ? WHERE id = ?', [newRemaining, row.inventory_id]);
+        await conn.execute('DELETE FROM kitchen_usage WHERE id = ?', [usageId]);
+        await conn.commit();
+
+        logKitchenActivity({ institutionId: row.institutionId, user_id: req.auth.userId, action: 'usage_deleted', area: 'kitchen',
+            entity_id: row.inventory_id, detail: `Removed usage of ${used} ${row.unit || ''} of ${row.item_name} (returned to stock)`.trim(), activity_date: row.usage_date });
+
+        res.json({ success: true });
+    } catch (err) {
+        try { await conn.rollback(); } catch (e) {}
         res.status(500).json({ error: err.message });
     } finally { conn.release(); }
 });

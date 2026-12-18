@@ -3,7 +3,7 @@ import { API_BASE_URL } from '../../apiConfig';
 import {
   Warehouse, Plus, Trash2, Edit, Loader2, X, Save, Camera,
   Search, MapPin, Archive, Minus, Hash, Boxes, User, PencilLine,
-  LayoutGrid, List as ListIcon, Eye
+  LayoutGrid, List as ListIcon, Eye, Download
 } from 'lucide-react';
 
 const VIEW_KEY = 'store_view_mode';
@@ -29,6 +29,41 @@ const wasEdited = (created, updated) => {
   if (!c || !u) return false;
   return (u.getTime() - c.getTime()) > 1500;
 };
+
+// --- Print / download helpers (clean A4 sheet; paginates across pages) -------
+const esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function buildPrintHtml({ title, subtitle, headCols, bodyRows }) {
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
+  <style>
+    @page { size: A4; margin: 14mm; }
+    * { box-sizing: border-box; }
+    body { font-family: Arial, Helvetica, sans-serif; color:#1f2937; margin:0; }
+    .hdr { text-align:center; margin-bottom:14px; }
+    .hdr h1 { margin:0; font-size:22px; color:#1e3a8a; }
+    .hdr p { margin:4px 0 0; font-size:12px; color:#6b7280; }
+    table { width:100%; border-collapse:collapse; }
+    thead { display: table-header-group; }
+    th { background:#1e3a8a; color:#fff; font-size:11px; text-transform:uppercase; letter-spacing:.04em; padding:8px 10px; border:1px solid #1e3a8a; text-align:left; }
+    td { font-size:12px; padding:7px 10px; border:1px solid #d4d4d8; vertical-align:middle; }
+    tr { page-break-inside: avoid; }
+    tbody tr:nth-child(even) { background:#f4f6fb; }
+    img.thumb { width:44px; height:44px; object-fit:cover; border-radius:6px; border:1px solid #e4e4e7; display:block; }
+    .muted { color:#9ca3af; }
+    .foot { margin-top:14px; text-align:right; font-size:10px; color:#9ca3af; }
+  </style></head>
+  <body onload="window.focus();window.print();">
+    <div class="hdr"><h1>${title}</h1>${subtitle ? `<p>${subtitle}</p>` : ''}</div>
+    <table><thead><tr>${headCols}</tr></thead><tbody>${bodyRows}</tbody></table>
+    <div class="foot">Generated ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}</div>
+  </body></html>`;
+}
+
+function openPrint(html) {
+  const w = window.open('', '_blank');
+  if (!w) { alert('Please allow pop-ups for this site to download / print.'); return; }
+  w.document.open(); w.document.write(html); w.document.close();
+}
 
 // =====================================================================
 //  Store — permanent assets. Grid / List views; click a card (grid) or the
@@ -78,6 +113,21 @@ export default function Store({ user, canEdit, canDelete }) {
     } catch (e) { alert(e.message); }
   };
 
+  const downloadAssets = () => {
+    if (filtered.length === 0) return;
+    const units = filtered.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0);
+    const head = `<th style="width:44px;text-align:center">S.No</th><th style="width:60px">Image</th><th>Item</th><th style="text-align:right">Qty</th><th>Room / Location</th><th>Added By</th><th>Date</th>`;
+    const rows = filtered.map((it, i) => {
+      const img = it.image ? `<img class="thumb" src="${it.image}" />` : '<span class="muted">\u2014</span>';
+      return `<tr><td style="text-align:center">${i + 1}</td><td>${img}</td><td>${esc(it.item_name)}</td><td style="text-align:right">${esc(it.quantity)}</td><td>${esc(it.rack || '-')}</td><td>${esc(it.created_by_name || '\u2014')}</td><td>${esc(fmtDate(it.created_at))}</td></tr>`;
+    }).join('');
+    openPrint(buildPrintHtml({
+      title: 'Inventory & Assets',
+      subtitle: `${filtered.length} asset${filtered.length === 1 ? '' : 's'} \u00b7 ${units} units`,
+      headCols: head, bodyRows: rows
+    }));
+  };
+
   return (
     <div className="space-y-5">
       {/* top bar */}
@@ -117,6 +167,10 @@ export default function Store({ user, canEdit, canDelete }) {
               <Plus className="size-3.5" /> Add Asset
             </button>
           )}
+          <button onClick={downloadAssets} disabled={filtered.length === 0} title="Download / Print asset list"
+            className="h-9 px-4 bg-white text-zinc-700 ring-1 ring-zinc-200 hover:bg-zinc-50 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed">
+            <Download className="size-3.5" /> Download
+          </button>
         </div>
       </div>
 

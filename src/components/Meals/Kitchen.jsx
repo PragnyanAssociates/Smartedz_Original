@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { API_BASE_URL } from '../../apiConfig';
 import {
   ChefHat, Plus, Trash2, Loader2, X, Save, Camera, Calendar,
-  Package, Utensils, ChevronRight, ScanBarcode, Pencil, Lock, PackagePlus, AlertTriangle, Search
+  Package, Utensils, ChevronRight, ScanBarcode, Pencil, Lock, PackagePlus, AlertTriangle, Search, Download
 } from 'lucide-react';
 
 const UNITS = ['g', 'kg', 'l', 'ml', 'pcs', 'pkt'];
@@ -50,6 +50,41 @@ const stockTone = (remaining, total) => {
   return              { key: 'ok',    badge: 'text-emerald-700 bg-emerald-50 ring-emerald-600/15', bar: 'bg-emerald-500', pct };
 };
 
+// --- Print / download helpers (open a clean A4 sheet; paginates on its own) --
+const esc = (v) => String(v == null ? '' : v).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+function buildPrintHtml({ title, subtitle, headCols, bodyRows }) {
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
+  <style>
+    @page { size: A4; margin: 14mm; }
+    * { box-sizing: border-box; }
+    body { font-family: Arial, Helvetica, sans-serif; color:#1f2937; margin:0; }
+    .hdr { text-align:center; margin-bottom:14px; }
+    .hdr h1 { margin:0; font-size:22px; color:#1e3a8a; }
+    .hdr p { margin:4px 0 0; font-size:12px; color:#6b7280; }
+    table { width:100%; border-collapse:collapse; }
+    thead { display: table-header-group; }
+    th { background:#1e3a8a; color:#fff; font-size:11px; text-transform:uppercase; letter-spacing:.04em; padding:8px 10px; border:1px solid #1e3a8a; text-align:left; }
+    td { font-size:12px; padding:7px 10px; border:1px solid #d4d4d8; vertical-align:middle; }
+    tr { page-break-inside: avoid; }
+    tbody tr:nth-child(even) { background:#f4f6fb; }
+    img.thumb { width:42px; height:42px; object-fit:cover; border-radius:6px; border:1px solid #e4e4e7; display:block; }
+    .muted { color:#9ca3af; }
+    .foot { margin-top:14px; text-align:right; font-size:10px; color:#9ca3af; }
+  </style></head>
+  <body onload="window.focus();window.print();">
+    <div class="hdr"><h1>${title}</h1>${subtitle ? `<p>${subtitle}</p>` : ''}</div>
+    <table><thead><tr>${headCols}</tr></thead><tbody>${bodyRows}</tbody></table>
+    <div class="foot">Generated ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true })}</div>
+  </body></html>`;
+}
+
+function openPrint(html) {
+  const w = window.open('', '_blank');
+  if (!w) { alert('Please allow pop-ups for this site to download / print.'); return; }
+  w.document.open(); w.document.write(html); w.document.close();
+}
+
 // =====================================================================
 //  Kitchen — daily provisions + usage. Edit permission manages it;
 //  this tab isn't shown to read-only users at all.
@@ -66,6 +101,7 @@ export default function Kitchen({ user, canEdit, canDelete }) {
   const [addOpen, setAddOpen]   = useState(false);
   const [logItem, setLogItem]   = useState(null); // provision being logged
   const [editItem, setEditItem] = useState(null); // provision being edited / restocked
+  const [editUsage, setEditUsage] = useState(null); // usage entry being edited
   const [preview, setPreview]   = useState(null);  // enlarged image src
   const [provSearch, setProvSearch]   = useState(''); // search in Remaining Provisions
   const [usageSearch, setUsageSearch] = useState(''); // search in Usage
@@ -73,6 +109,8 @@ export default function Kitchen({ user, canEdit, canDelete }) {
   // Only today & yesterday are loggable; everything older is history-only.
   const dAgo = useMemo(() => daysAgoOf(date), [date]);
   const canLogForDate = canEdit && dAgo >= 0 && dAgo <= 1;
+  // Usage entries can be edited / deleted for today & yesterday only (same window).
+  const canModifyUsageDate = dAgo >= 0 && dAgo <= 1;
 
   const fetchAll = useCallback(async () => {
     if (!user?.institutionId) return;
@@ -115,6 +153,37 @@ export default function Kitchen({ user, canEdit, canDelete }) {
       if (!res.ok) throw new Error('Delete failed');
       fetchAll();
     } catch (e) { alert(e.message); }
+  };
+
+  const handleDeleteUsage = async (u) => {
+    if (!window.confirm(`Remove the usage of ${num(u.quantity_used)} ${u.unit} ${u.item_name}? This amount goes back into the provision stock.`)) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/admin/kitchen/usage/${u.id}`, { method: 'DELETE' });
+      if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || 'Delete failed'); }
+      fetchAll();
+    } catch (e) { alert(e.message); }
+  };
+
+  const downloadProvisions = () => {
+    if (filteredProvisions.length === 0) return;
+    const head = `<th style="width:36px;text-align:center">#</th><th style="width:56px">Image</th><th>Item</th><th style="text-align:right">Remaining</th><th style="text-align:right">Total</th><th>Unit</th><th>Status</th>`;
+    const rows = filteredProvisions.map((p, i) => {
+      const tone = stockTone(p.quantity_remaining, p.total_quantity);
+      const status = tone.key === 'empty' ? 'Out of stock' : tone.key === 'low' ? 'Low' : tone.key === 'mid' ? 'Running low' : 'In stock';
+      const img = p.image ? `<img class="thumb" src="${p.image}" />` : '<span class="muted">\u2014</span>';
+      return `<tr><td style="text-align:center">${i + 1}</td><td>${img}</td><td>${esc(p.item_name)}</td><td style="text-align:right">${num(p.quantity_remaining)}</td><td style="text-align:right">${num(p.total_quantity)}</td><td>${esc(p.unit)}</td><td>${status}</td></tr>`;
+    }).join('');
+    openPrint(buildPrintHtml({ title: 'Kitchen Provisions \u2014 Remaining Stock', subtitle: `${filteredProvisions.length} item${filteredProvisions.length === 1 ? '' : 's'}`, headCols: head, bodyRows: rows }));
+  };
+
+  const downloadUsage = () => {
+    if (filteredUsage.length === 0) return;
+    const head = `<th style="width:36px;text-align:center">#</th><th style="width:56px">Image</th><th>Item</th><th style="text-align:right">Qty Used</th><th>Unit</th><th>Used By</th><th>Time</th>`;
+    const rows = filteredUsage.map((u, i) => {
+      const img = u.image ? `<img class="thumb" src="${u.image}" />` : '<span class="muted">\u2014</span>';
+      return `<tr><td style="text-align:center">${i + 1}</td><td>${img}</td><td>${esc(u.item_name)}</td><td style="text-align:right">${num(u.quantity_used)}</td><td>${esc(u.unit)}</td><td>${esc(u.used_by_name || '\u2014')}</td><td>${esc(fmtTimeIST(u.created_at))}</td></tr>`;
+    }).join('');
+    openPrint(buildPrintHtml({ title: 'Kitchen Usage', subtitle: fmtDay(date), headCols: head, bodyRows: rows }));
   };
 
   return (
@@ -165,6 +234,10 @@ export default function Kitchen({ user, canEdit, canDelete }) {
                   <button onClick={() => setProvSearch('')} className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 text-zinc-400 hover:text-zinc-600"><X className="size-3" /></button>
                 )}
               </div>
+              <button onClick={downloadProvisions} disabled={filteredProvisions.length === 0} title="Download / Print remaining stock"
+                className="shrink-0 size-8 rounded-md text-zinc-500 hover:text-primary hover:bg-primary/5 ring-1 ring-zinc-200 flex items-center justify-center transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+                <Download className="size-3.5" />
+              </button>
               <span className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider shrink-0">{filteredProvisions.length}</span>
             </div>
             <div className="divide-y divide-zinc-100 max-h-[62vh] overflow-y-auto custom-scrollbar">
@@ -247,6 +320,10 @@ export default function Kitchen({ user, canEdit, canDelete }) {
                   <button onClick={() => setUsageSearch('')} className="absolute right-1.5 top-1/2 -translate-y-1/2 p-0.5 text-zinc-400 hover:text-zinc-600"><X className="size-3" /></button>
                 )}
               </div>
+              <button onClick={downloadUsage} disabled={filteredUsage.length === 0} title="Download / Print usage"
+                className="shrink-0 size-8 rounded-md text-zinc-500 hover:text-primary hover:bg-primary/5 ring-1 ring-zinc-200 flex items-center justify-center transition-colors disabled:opacity-40 disabled:cursor-not-allowed">
+                <Download className="size-3.5" />
+              </button>
               <span className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider shrink-0">{filteredUsage.length}</span>
             </div>
             <div className="divide-y divide-zinc-100 max-h-[62vh] overflow-y-auto custom-scrollbar">
@@ -278,9 +355,23 @@ export default function Kitchen({ user, canEdit, canDelete }) {
                       </p>
                     )}
                   </div>
-                  <span className="text-xs font-bold text-amber-700 bg-amber-50 ring-1 ring-amber-600/15 px-2 py-1 rounded shrink-0">
-                    {num(u.quantity_used)} {u.unit}
-                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <span className="text-xs font-bold text-amber-700 bg-amber-50 ring-1 ring-amber-600/15 px-2 py-1 rounded">
+                      {num(u.quantity_used)} {u.unit}
+                    </span>
+                    {canEdit && canModifyUsageDate && (
+                      <button onClick={() => setEditUsage(u)} title="Edit usage"
+                        className="size-8 rounded-md text-zinc-400 hover:text-primary hover:bg-primary/5 flex items-center justify-center transition-colors">
+                        <Pencil className="size-4" />
+                      </button>
+                    )}
+                    {canDelete && canModifyUsageDate && (
+                      <button onClick={() => handleDeleteUsage(u)} title="Delete usage (returns stock)"
+                        className="size-8 rounded-md text-zinc-400 hover:text-red-600 hover:bg-red-50 flex items-center justify-center transition-colors">
+                        <Trash2 className="size-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
             </div>
@@ -297,6 +388,12 @@ export default function Kitchen({ user, canEdit, canDelete }) {
       {logItem && (
         <LogUsageModal item={logItem} date={date} onClose={() => setLogItem(null)}
           onSaved={() => { setLogItem(null); fetchAll(); }} />
+      )}
+      {editUsage && (
+        <EditUsageModal usage={editUsage}
+          provision={provisions.find(p => p.id === editUsage.inventory_id)}
+          onClose={() => setEditUsage(null)}
+          onSaved={() => { setEditUsage(null); fetchAll(); }} />
       )}
 
       {/* Image lightbox */}
@@ -496,6 +593,60 @@ function LogUsageModal({ item, date, onClose, onSaved }) {
         <LabeledInput label="Date" type="date" value={useDate} onChange={setUseDate} min={shiftStr(-1)} max={todayStr()} />
       </div>
       <ModalFooter saving={saving} onClose={onClose} onSave={save} label="Log Usage" />
+    </ModalShell>
+  );
+}
+
+// Edit an existing usage entry — the stock adjusts by the difference, so if
+// 5 kg was logged but only 3 kg was actually used, setting it to 3 returns 2.
+function EditUsageModal({ usage, provision, onClose, onSaved }) {
+  const [qty, setQty] = useState(String(usage.quantity_used ?? ''));
+  const [saving, setSaving] = useState(false);
+
+  const oldUsed = Number(usage.quantity_used) || 0;
+  const remaining = Number(provision?.quantity_remaining ?? 0);
+  const total = Number(provision?.total_quantity ?? 0);
+  const newUsed = Number(qty) || 0;
+  const delta = newUsed - oldUsed;
+  const projected = provision ? Math.min(total, Math.max(0, remaining - delta)) : null;
+
+  const save = async () => {
+    if (qty === '' || Number(qty) <= 0) return alert('Enter a quantity greater than 0.');
+    setSaving(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/admin/kitchen/usage/${usage.id}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ quantityUsed: Number(qty) })
+      });
+      if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || 'Save failed'); }
+      onSaved();
+    } catch (e) { alert(e.message); }
+    setSaving(false);
+  };
+
+  return (
+    <ModalShell title="Edit Usage" onClose={onClose} max="max-w-sm">
+      <div className="bg-zinc-50/70 ring-1 ring-black/5 rounded-md p-3 mb-4 flex items-center gap-3">
+        <div className="size-10 rounded-md bg-white ring-1 ring-black/5 overflow-hidden flex items-center justify-center shrink-0">
+          {usage.image ? <img src={usage.image} alt="" className="w-full h-full object-cover" /> : <Utensils className="size-4 text-zinc-400" />}
+        </div>
+        <div>
+          <p className="text-sm font-semibold text-zinc-900">{usage.item_name}</p>
+          <p className="text-[11px] text-zinc-500 font-medium">Originally used: {num(oldUsed)} {usage.unit}</p>
+        </div>
+      </div>
+      <div className="space-y-4">
+        <LabeledInput label={`Quantity used (${usage.unit})`} required type="number" value={qty} onChange={setQty} placeholder="e.g. 3" />
+        {provision && (
+          <p className="text-[11px] text-zinc-500 leading-relaxed bg-primary/5 ring-1 ring-primary/15 rounded-md p-2.5">
+            Stock now: <strong className="text-zinc-700">{num(remaining)} {provision.unit}</strong> of {num(total)} {provision.unit}.
+            {delta !== 0 && projected !== null && (
+              <> After this change: <strong className={delta < 0 ? 'text-emerald-700' : 'text-amber-700'}>{num(projected)} {provision.unit}</strong>{delta < 0 ? ' (returned to stock)' : ''}.</>
+            )}
+          </p>
+        )}
+      </div>
+      <ModalFooter saving={saving} onClose={onClose} onSave={save} label="Save Changes" />
     </ModalShell>
   );
 }

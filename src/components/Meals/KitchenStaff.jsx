@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { API_BASE_URL } from '../../apiConfig';
 import {
-  Loader2, Search, CalendarDays, Users, CheckCircle2, XCircle, MinusCircle,
+  Loader2, Search, CalendarDays, Users, CheckCircle2, XCircle,
   ChefHat, Warehouse, PackagePlus, RefreshCw, Pencil, Trash2, UtensilsCrossed,
   Clock, Plus, X, UserPlus, ChevronDown
 } from 'lucide-react';
@@ -33,6 +33,8 @@ const ACTION_META = {
   asset_added:         { icon: PackagePlus,     label: 'Added asset',       tone: 'text-blue-600 bg-blue-50 ring-blue-100' },
   asset_updated:       { icon: Pencil,          label: 'Updated asset',     tone: 'text-amber-600 bg-amber-50 ring-amber-100' },
   asset_deleted:       { icon: Trash2,          label: 'Deleted asset',     tone: 'text-red-600 bg-red-50 ring-red-100' },
+  usage_edited:        { icon: Pencil,          label: 'Edited usage',      tone: 'text-amber-600 bg-amber-50 ring-amber-100' },
+  usage_deleted:       { icon: Trash2,          label: 'Removed usage',     tone: 'text-red-600 bg-red-50 ring-red-100' },
 };
 const metaFor = (a) => ACTION_META[a] || { icon: Clock, label: a, tone: 'text-zinc-600 bg-zinc-50 ring-zinc-100' };
 
@@ -48,7 +50,7 @@ function Avatar({ src, name, size = 'size-9' }) {
 function PresenceBadge({ present }) {
   if (present === true)  return <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 ring-1 ring-emerald-100"><CheckCircle2 className="size-3" /> Present</span>;
   if (present === false) return <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-50 text-red-700 ring-1 ring-red-100"><XCircle className="size-3" /> Absent</span>;
-  return <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-zinc-50 text-zinc-400 ring-1 ring-zinc-100" title="From the Attendance module"><MinusCircle className="size-3" /> —</span>;
+  return <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-500 ring-1 ring-zinc-200" title="No attendance marked in the Attendance module"><span className="size-1.5 rounded-full bg-zinc-300" /> Not marked</span>;
 }
 
 // ---------------------------------------------------------------------

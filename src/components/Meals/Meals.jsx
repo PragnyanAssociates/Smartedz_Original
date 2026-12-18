@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { usePermissions } from '../../Screens/PermissionsContext';
 import { API_BASE_URL } from '../../apiConfig';
 import {
-  UtensilsCrossed, Clock, CalendarDays, Plus, Trash2, Save,
+  UtensilsCrossed, Clock, CalendarDays, Plus, Trash2, Save, Download,
   Loader2, AlertCircle, Coffee, Sun, Moon, Cookie, ChevronDown, User,
   HelpCircle, X, ShieldCheck, ChefHat, Warehouse, Users
 } from 'lucide-react';
@@ -166,6 +166,47 @@ export default function Meals() {
 function DiningTime({ data, fetchData, user, canEdit, loading }) {
   const [activeTab, setActiveTab] = useState('menu');
 
+  // ---- Weekly Menu state, lifted here so the Save + Download buttons can
+  //      live in the sub-tab (heading) row instead of inside the grid. -----
+  const slots = useMemo(() => sortSlotsByTime(data.slots), [data.slots]);
+  const initialCells = useMemo(() => {
+    const map = {};
+    data.menu.forEach(m => { map[`${m.slot_id}-${m.day_index}`] = m.items || ''; });
+    return map;
+  }, [data.menu]);
+
+  const [cells, setCells] = useState(initialCells);
+  useEffect(() => { setCells(initialCells); }, [initialCells]);
+  const [saving, setSaving] = useState(false);
+
+  // Save only glows once the menu actually differs from what's stored.
+  const dirty = useMemo(() => {
+    const keys = new Set([...Object.keys(initialCells), ...Object.keys(cells)]);
+    for (const k of keys) {
+      if ((initialCells[k] ?? '') !== (cells[k] ?? '')) return true;
+    }
+    return false;
+  }, [cells, initialCells]);
+
+  const getCell = (slotId, dayIndex) => cells[`${slotId}-${dayIndex}`] ?? '';
+  const setCell = (slotId, dayIndex, value) => setCells(p => ({ ...p, [`${slotId}-${dayIndex}`]: value }));
+
+  const handleSaveMenu = async () => {
+    const entries = [];
+    slots.forEach(slot => { DAYS.forEach((_, dayIndex) => { entries.push({ slot_id: slot.id, day_index: dayIndex, items: getCell(slot.id, dayIndex) }); }); });
+    setSaving(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/admin/meals/menu`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ institutionId: user.institutionId, entries })
+      });
+      if (!res.ok) throw new Error('Save failed');
+      alert('Weekly menu saved.');
+      fetchData();
+    } catch (e) { alert(e.message); }
+    setSaving(false);
+  };
+
   if (loading) {
     return <div className="h-64 flex items-center justify-center"><Loader2 className="size-8 text-primary animate-spin" /></div>;
   }
@@ -175,12 +216,13 @@ function DiningTime({ data, fetchData, user, canEdit, loading }) {
     { id: 'slots', label: 'Diet Slots',  icon: Clock }
   ];
   const tabProps = { data, fetchData, user, canEdit };
+  const menuProps = { data, canEdit, slots, getCell, setCell };
 
   return (
     <div className="space-y-6">
       {canEdit && (
-        <div className="flex justify-start">
-          <div className="inline-flex bg-zinc-100/80 p-1 rounded-md overflow-x-auto custom-scrollbar max-w-full">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="inline-flex self-start bg-zinc-100/80 p-1 rounded-md overflow-x-auto custom-scrollbar max-w-full">
             {tabs.map(t => (
               <button key={t.id} onClick={() => setActiveTab(t.id)}
                 className={`flex items-center gap-1.5 flex-1 sm:flex-none px-4 py-1.5 rounded text-[11px] font-semibold uppercase tracking-wider transition-colors whitespace-nowrap ${
@@ -190,10 +232,27 @@ function DiningTime({ data, fetchData, user, canEdit, loading }) {
               </button>
             ))}
           </div>
+
+          {/* Weekly Menu actions sit straight across from the tabs */}
+          {activeTab === 'menu' && slots.length > 0 && (
+            <div className="flex gap-2 w-full sm:w-auto shrink-0">
+              <button onClick={handleSaveMenu} disabled={!dirty || saving}
+                className={`h-10 px-6 rounded-md font-semibold text-xs flex-1 sm:flex-none flex items-center justify-center gap-2 transition-colors shadow-sm ${
+                  dirty && !saving ? 'bg-primary hover:bg-primary/90 text-white' : 'bg-zinc-100 text-zinc-400 cursor-not-allowed'
+                }`}>
+                {saving ? <Loader2 className="size-4 animate-spin shrink-0" /> : <Save className="size-4 shrink-0" />}
+                {saving ? 'Saving...' : 'Save Weekly Menu'}
+              </button>
+              <button onClick={() => downloadWeeklyMenuPNG({ slots, getCell, title: 'Weekly Meal Menu' })}
+                className="h-10 px-5 rounded-md font-semibold text-xs flex-1 sm:flex-none flex items-center justify-center gap-2 transition-colors shadow-sm bg-white text-zinc-700 ring-1 ring-zinc-200 hover:bg-zinc-50">
+                <Download className="size-4 shrink-0" /> Download
+              </button>
+            </div>
+          )}
         </div>
       )}
 
-      {canEdit && activeTab === 'slots' ? <SlotsTab {...tabProps} /> : <MenuTab {...tabProps} />}
+      {canEdit && activeTab === 'slots' ? <SlotsTab {...tabProps} /> : <MenuTab {...menuProps} />}
     </div>
   );
 }
@@ -345,37 +404,139 @@ function SlotsTab({ data, fetchData, user }) {
 // =====================================================================
 //  Weekly Menu grid
 // =====================================================================
-function MenuTab({ data, fetchData, user, canEdit }) {
-  const slots = useMemo(() => sortSlotsByTime(data.slots), [data.slots]);
-  const initialCells = useMemo(() => {
-    const map = {};
-    data.menu.forEach(m => { map[`${m.slot_id}-${m.day_index}`] = m.items || ''; });
-    return map;
-  }, [data.menu]);
+// ---------------------------------------------------------------------
+//  A4 export — renders the weekly menu to a print-ready PNG (A4 landscape
+//  at 300 DPI) staff can download and paste on the wall. No external libs.
+// ---------------------------------------------------------------------
+function wrapTextLines(ctx, text, maxWidth) {
+  const words = (text || '').split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [''];
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    const test = line ? line + ' ' + w : w;
+    if (ctx.measureText(test).width > maxWidth && line) { lines.push(line); line = w; }
+    else line = test;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
 
-  const [cells, setCells] = useState(initialCells);
-  useEffect(() => { setCells(initialCells); }, [initialCells]);
-  const [saving, setSaving] = useState(false);
+function buildWeeklyMenuImage({ slots, getCell, title = 'Weekly Meal Menu' }) {
+  const W = 3508, H = 2480;                 // A4 landscape @ 300 DPI
+  const canvas = document.createElement('canvas');
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
 
-  const setCell = (slotId, dayIndex, value) => setCells(p => ({ ...p, [`${slotId}-${dayIndex}`]: value }));
-  const getCell = (slotId, dayIndex) => cells[`${slotId}-${dayIndex}`] ?? '';
+  const NAVY = '#1e3a8a', INK = '#1f2937', SUB = '#6b7280', LINE = '#d4d4d8', ZEBRA = '#f4f6fb';
+  const margin = 120;
 
-  const handleSave = async () => {
-    const entries = [];
-    slots.forEach(slot => { DAYS.forEach((_, dayIndex) => { entries.push({ slot_id: slot.id, day_index: dayIndex, items: getCell(slot.id, dayIndex) }); }); });
-    setSaving(true);
-    try {
-      const res = await fetch(`${API_BASE_URL}/admin/meals/menu`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ institutionId: user.institutionId, entries })
-      });
-      if (!res.ok) throw new Error('Save failed');
-      alert('Weekly menu saved.');
-      fetchData();
-    } catch (e) { alert(e.message); }
-    setSaving(false);
-  };
+  // Heading
+  ctx.textAlign = 'center';
+  ctx.fillStyle = NAVY;
+  ctx.font = '700 100px Arial, sans-serif';
+  ctx.fillText(title, W / 2, margin + 96);
 
+  const tableTop = margin + 200;
+  const tableBottom = H - margin - 50;
+  const tableLeft = margin, tableRight = W - margin;
+  const tableW = tableRight - tableLeft;
+  const tableH = tableBottom - tableTop;
+
+  const dayColW = 440;
+  const slotCount = Math.max(slots.length, 1);
+  const slotColW = (tableW - dayColW) / slotCount;
+  const headH = 190;
+  const rowH = (tableH - headH) / 7;
+
+  // Header band
+  ctx.fillStyle = NAVY;
+  ctx.fillRect(tableLeft, tableTop, tableW, headH);
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '700 48px Arial, sans-serif';
+  ctx.fillText('DAY', tableLeft + dayColW / 2, tableTop + headH / 2);
+  slots.forEach((slot, i) => {
+    const cx = tableLeft + dayColW + slotColW * i + slotColW / 2;
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 48px Arial, sans-serif';
+    ctx.fillText((slot.name || '').toUpperCase(), cx, tableTop + headH / 2 - 20);
+    if (slot.start_time) {
+      ctx.font = '400 34px Arial, sans-serif';
+      ctx.fillStyle = '#cbd5e1';
+      ctx.fillText(fmtTime(slot.start_time) + (slot.end_time ? ' - ' + fmtTime(slot.end_time) : ''), cx, tableTop + headH / 2 + 38);
+    }
+  });
+
+  // Day rows
+  for (let d = 0; d < 7; d++) {
+    const ry = tableTop + headH + rowH * d;
+    if (d % 2 === 1) { ctx.fillStyle = ZEBRA; ctx.fillRect(tableLeft, ry, tableW, rowH); }
+    ctx.textAlign = 'center';
+    ctx.fillStyle = INK;
+    ctx.font = '700 52px Arial, sans-serif';
+    ctx.fillText(DAYS_SHORT[d], tableLeft + dayColW / 2, ry + rowH / 2 - 18);
+    ctx.font = '400 32px Arial, sans-serif';
+    ctx.fillStyle = SUB;
+    ctx.fillText(DAYS[d], tableLeft + dayColW / 2, ry + rowH / 2 + 30);
+
+    slots.forEach((slot, i) => {
+      const cx = tableLeft + dayColW + slotColW * i;
+      const items = getCell(slot.id, d) || '';
+      ctx.textAlign = 'center';
+      if (!items.trim()) {
+        ctx.fillStyle = '#9ca3af';
+        ctx.font = 'italic 36px Arial, sans-serif';
+        ctx.fillText('\u2014', cx + slotColW / 2, ry + rowH / 2);
+      } else {
+        ctx.fillStyle = INK;
+        ctx.font = '400 40px Arial, sans-serif';
+        const lineH = 52;
+        const maxLines = Math.max(1, Math.floor((rowH - 30) / lineH));
+        const lines = wrapTextLines(ctx, items, slotColW - 70);
+        const shown = lines.slice(0, maxLines);
+        const startY = ry + rowH / 2 - ((shown.length - 1) * lineH) / 2;
+        shown.forEach((ln, li) => {
+          const text = (li === maxLines - 1 && lines.length > maxLines) ? ln + '\u2026' : ln;
+          ctx.fillText(text, cx + slotColW / 2, startY + li * lineH);
+        });
+      }
+    });
+  }
+
+  // Grid lines
+  ctx.strokeStyle = LINE; ctx.lineWidth = 2;
+  ctx.strokeRect(tableLeft, tableTop, tableW, tableH);
+  ctx.beginPath(); ctx.moveTo(tableLeft, tableTop + headH); ctx.lineTo(tableRight, tableTop + headH); ctx.stroke();
+  for (let i = 0; i <= slotCount; i++) {
+    const x = tableLeft + dayColW + slotColW * i;
+    ctx.beginPath(); ctx.moveTo(x, tableTop); ctx.lineTo(x, tableBottom); ctx.stroke();
+  }
+  for (let d = 1; d < 7; d++) {
+    const ry = tableTop + headH + rowH * d;
+    ctx.beginPath(); ctx.moveTo(tableLeft, ry); ctx.lineTo(tableRight, ry); ctx.stroke();
+  }
+
+  // Footer
+  ctx.fillStyle = SUB;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'alphabetic';
+  ctx.font = '400 30px Arial, sans-serif';
+  ctx.fillText('Generated ' + new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }), tableRight, H - 55);
+
+  return canvas;
+}
+
+function downloadWeeklyMenuPNG(args) {
+  const canvas = buildWeeklyMenuImage(args);
+  const a = document.createElement('a');
+  a.href = canvas.toDataURL('image/png');
+  a.download = 'weekly-meal-menu.png';
+  document.body.appendChild(a); a.click(); a.remove();
+}
+
+function MenuTab({ data, canEdit, slots, getCell, setCell }) {
   if (slots.length === 0) {
     return (
       <div className="bg-white p-12 rounded-lg ring-1 ring-black/5 border-dashed text-center max-w-2xl mx-auto flex flex-col items-center">
@@ -423,15 +584,9 @@ function MenuTab({ data, fetchData, user, canEdit }) {
 
   return (
     <div className="space-y-4 sm:space-y-6">
-      {/* Guidelines on the left (wraps to a 2nd line in place), Save button straight on the right */}
-      <div className="flex flex-col sm:flex-row sm:items-start gap-3">
-        <div className="flex-1 min-w-0 bg-blue-50/50 border border-blue-100 rounded-md px-4 py-2.5 text-[11px] font-medium text-blue-700 leading-relaxed flex gap-2 items-start">
-          <AlertCircle className="size-4 shrink-0 text-blue-500 mt-0.5" />
-          <p>Type the food items for each meal, separated by commas. Leave a cell empty if there's no meal scheduled for that slot on that day. Meals are shown in start-time order, from morning to night.</p>
-        </div>
-        <button onClick={handleSave} disabled={saving} className="h-10 shrink-0 w-full sm:w-auto bg-primary hover:bg-primary/90 disabled:bg-zinc-300 disabled:text-zinc-500 text-white px-6 rounded-md font-semibold text-xs flex items-center justify-center gap-2 shadow-sm transition-colors">
-          {saving ? <Loader2 className="size-4 animate-spin shrink-0" /> : <Save className="size-4 shrink-0" />} {saving ? 'Saving...' : 'Save Weekly Menu'}
-        </button>
+      <div className="bg-blue-50/50 border border-blue-100 rounded-md px-4 py-2.5 text-[11px] font-medium text-blue-700 leading-relaxed flex gap-2 items-start">
+        <AlertCircle className="size-4 shrink-0 text-blue-500 mt-0.5" />
+        <p>Type the food items for each meal, separated by commas. Leave a cell empty if there's no meal scheduled for that slot on that day. Meals are shown in start-time order, from morning to night.</p>
       </div>
 
       <MenuMeta meta={data.menuMeta} />
