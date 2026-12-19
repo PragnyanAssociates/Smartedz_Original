@@ -5,7 +5,7 @@ import { API_BASE_URL } from '../../apiConfig';
 import {
   Image as ImageIcon, Video, Plus, Trash2, Download, ChevronLeft,
   Calendar, X, Play, Loader2, Search, Album as AlbumIcon,
-  HelpCircle, ShieldCheck
+  HelpCircle, ShieldCheck, Edit, Clock, User
 } from 'lucide-react';
 
 // =====================================================================
@@ -77,6 +77,16 @@ const fmtDMY = (val) => {
   const dd = String(d.getDate()).padStart(2, '0');
   const mm = String(d.getMonth() + 1).padStart(2, '0');
   return `${dd}/${mm}/${d.getFullYear()}`;
+};
+
+// Date + time in IST, for the "created by" / "latest upload" lines on a card.
+const fmtDateTimeIST = (val) => {
+  if (!val) return '';
+  const d = new Date(val);
+  if (isNaN(d.getTime())) return '';
+  return d.toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: true
+  });
 };
 
 const MONTHS = [
@@ -169,8 +179,11 @@ export default function Gallery() {
   const [monthFilter, setMonthFilter] = useState('all');
   const [yearFilter, setYearFilter] = useState('all');
   const [downloading, setDownloading] = useState(false);
+  const [editingAlbum, setEditingAlbum] = useState(null);
 
   const canCreate = can('Gallery', 'edit');
+  // Renaming / deleting a whole folder is Super Admin only (matches the backend).
+  const canManageAlbum = (user?.role === 'Super Admin') || (user?.role === 'Developer');
 
   const fetchAlbums = useCallback(async () => {
     if (!user?.institutionId) return;
@@ -237,6 +250,17 @@ export default function Gallery() {
     } catch (e) { alert(e.message || 'Download failed.'); }
     setDownloading(false);
   }, [user, yearFilter]);
+
+  // Delete an ENTIRE folder (all its photos + videos). Super Admin only.
+  const handleDeleteAlbum = async (album, e) => {
+    e?.stopPropagation();
+    if (!window.confirm(`Delete the entire "${album.title}" album? All ${album.item_count} item(s) in it will be permanently removed.`)) return;
+    try {
+      const res = await fetch(`${API_BASE_URL}/admin/gallery/album/${user.institutionId}/${encodeURIComponent(album.title)}`, { method: 'DELETE' });
+      if (!res.ok) { const d = await res.json().catch(() => ({})); throw new Error(d.error || 'Delete failed.'); }
+      fetchAlbums();
+    } catch (e2) { alert(e2.message); }
+  };
 
   if (viewingAlbum) {
     return (
@@ -327,9 +351,26 @@ export default function Gallery() {
             >
               <div className="aspect-video relative overflow-hidden bg-zinc-100 border-b border-zinc-100">
                 <AlbumCover album={album} />
-                <div className="absolute top-3 right-3 bg-white/95 backdrop-blur-sm px-2 py-1 rounded-md text-[10px] font-semibold text-zinc-700 shadow-sm ring-1 ring-black/5">
+                <div className="absolute top-3 left-3 bg-white/95 backdrop-blur-sm px-2 py-1 rounded-md text-[10px] font-semibold text-zinc-700 shadow-sm ring-1 ring-black/5">
                   {album.item_count} ITEMS
                 </div>
+                {/* Edit / Delete the whole folder — top-right corner (Super Admin). */}
+                {canManageAlbum && (
+                  <div className="absolute top-2.5 right-2.5 flex items-center gap-1.5 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+                    <button
+                      onClick={(e) => { e.stopPropagation(); setEditingAlbum(album); }}
+                      title="Edit folder name / date"
+                      className="size-8 bg-white/95 hover:bg-white text-zinc-600 hover:text-primary rounded-md shadow-sm ring-1 ring-black/5 flex items-center justify-center transition-colors">
+                      <Edit className="size-3.5" />
+                    </button>
+                    <button
+                      onClick={(e) => handleDeleteAlbum(album, e)}
+                      title="Delete entire folder"
+                      className="size-8 bg-white/95 hover:bg-white text-zinc-600 hover:text-red-600 rounded-md shadow-sm ring-1 ring-black/5 flex items-center justify-center transition-colors">
+                      <Trash2 className="size-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
               <div className="p-4 sm:p-5">
                 <h3 className="font-semibold text-zinc-900 text-sm leading-tight truncate">{album.title}</h3>
@@ -337,6 +378,27 @@ export default function Gallery() {
                   <Calendar className="size-3.5" />
                   <span className="text-[11px] font-medium">{fmtDMY(album.event_date)}</span>
                 </div>
+                {(album.created_by_name || album.created_at || album.last_upload_at) && (
+                  <div className="mt-2.5 pt-2.5 border-t border-zinc-100 space-y-1">
+                    {(album.created_by_name || album.created_at) && (
+                      <div className="flex items-center gap-1.5 text-[10px] text-zinc-400">
+                        <User className="size-3 shrink-0" />
+                        <span className="truncate">
+                          {album.created_by_name ? `By ${album.created_by_name}` : 'Created'}
+                          {album.created_at ? ` \u00b7 ${fmtDateTimeIST(album.created_at)}` : ''}
+                        </span>
+                      </div>
+                    )}
+                    {album.last_upload_at && album.last_upload_at !== album.created_at && (
+                      <div className="flex items-center gap-1.5 text-[10px] text-zinc-400">
+                        <Clock className="size-3 shrink-0" />
+                        <span className="truncate">
+                          Latest{album.last_upload_by_name ? ` by ${album.last_upload_by_name}` : ''} \u00b7 {fmtDateTimeIST(album.last_upload_at)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           ))}
@@ -346,6 +408,14 @@ export default function Gallery() {
           <AlbumIcon className="size-10 text-zinc-300 mb-3" />
           <p className="text-zinc-500 text-sm font-medium">No albums found for this period. Create your first one!</p>
         </div>
+      )}
+
+      {editingAlbum && (
+        <EditAlbumModal
+          album={editingAlbum}
+          onClose={() => setEditingAlbum(null)}
+          onSaved={() => { setEditingAlbum(null); fetchAlbums(); }}
+        />
       )}
     </div>
   );
@@ -614,6 +684,68 @@ function CreateAlbumModal({ onCreated }) {
         </div>
       )}
     </>
+  );
+}
+
+// =====================================================================
+//  EditAlbumModal — rename a whole folder + change its event date.
+//  Applies across every photo / video in the album (Super Admin only).
+// =====================================================================
+function EditAlbumModal({ album, onClose, onSaved }) {
+  const { user } = useAuth();
+  const [title, setTitle] = useState(album.title || '');
+  const [date, setDate] = useState(album.event_date ? String(album.event_date).slice(0, 10) : '');
+  const [saving, setSaving] = useState(false);
+
+  const submit = async (e) => {
+    e.preventDefault();
+    if (!title.trim()) return alert('Folder name is required.');
+    setSaving(true);
+    try {
+      const res = await fetch(
+        `${API_BASE_URL}/admin/gallery/album/${user.institutionId}/${encodeURIComponent(album.title)}`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ new_title: title.trim(), new_event_date: date || null })
+        }
+      );
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error || 'Update failed.');
+      onSaved();
+    } catch (e2) { alert(e2.message); }
+    setSaving(false);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 backdrop-blur-sm p-4">
+      <div className="bg-white rounded-lg w-full max-w-md p-6 shadow-xl relative animate-in fade-in duration-200">
+        <button type="button" onClick={onClose} className="absolute top-4 right-4 text-zinc-400 hover:text-zinc-700"><X className="size-5" /></button>
+        <h2 className="text-lg font-semibold text-zinc-900 mb-1 flex items-center gap-2"><Edit className="size-4 text-primary" /> Edit Album</h2>
+        <p className="text-[11px] text-zinc-500 mb-6">Renaming updates the folder name and date for every photo and video inside it.</p>
+        <form onSubmit={submit} className="space-y-4">
+          <div>
+            <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider block mb-1.5">Folder Name <span className="text-accent">*</span></label>
+            <input required value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Annual Sports Day"
+              className="h-9 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40" />
+          </div>
+          <div>
+            <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider block mb-1.5">Event Date</label>
+            <input type="date" value={date} onChange={e => setDate(e.target.value)}
+              className="h-9 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40" />
+          </div>
+          <div className="pt-2 flex gap-3">
+            <button type="button" onClick={onClose} disabled={saving}
+              className="h-9 flex-1 bg-white border border-zinc-200 text-zinc-700 rounded-md font-semibold text-xs hover:bg-zinc-50 transition-colors">Cancel</button>
+            <button type="submit" disabled={saving}
+              className="h-9 flex-1 bg-primary hover:bg-primary/90 disabled:bg-zinc-300 disabled:text-zinc-500 text-white rounded-md font-semibold text-xs flex items-center justify-center gap-2 shadow-sm transition-colors">
+              {saving ? <Loader2 className="size-4 animate-spin" /> : null}
+              {saving ? 'Saving...' : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
   );
 }
 

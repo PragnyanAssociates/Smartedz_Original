@@ -7494,15 +7494,20 @@ app.get('/api/admin/gallery/:instId', async (req, res) => {
     try {
         const instId = req.auth.role === 'Developer' ? req.params.instId : req.auth.institutionId;
         const [rows] = await db.execute(
-            `SELECT title,
-                    event_date,
+            `SELECT g.title,
+                    g.event_date,
                     COUNT(*) AS item_count,
-                    MAX(id)  AS newest_id,
-                    MAX(CASE WHEN file_type = 'photo' THEN id END) AS newest_photo_id
-               FROM gallery
-              WHERE institutionId = ?
-              GROUP BY title, event_date
-              ORDER BY event_date DESC`,
+                    MAX(g.id) AS newest_id,
+                    MAX(CASE WHEN g.file_type = 'photo' THEN g.id END) AS newest_photo_id,
+                    DATE_FORMAT(MIN(g.created_at), '%Y-%m-%dT%H:%i:%sZ') AS created_at,
+                    DATE_FORMAT(MAX(g.created_at), '%Y-%m-%dT%H:%i:%sZ') AS last_upload_at,
+                    SUBSTRING_INDEX(MIN(CONCAT(g.created_at, '\u0001', COALESCE(cu.name, ''))), '\u0001', -1) AS created_by_name,
+                    SUBSTRING_INDEX(MAX(CONCAT(g.created_at, '\u0001', COALESCE(cu.name, ''))), '\u0001', -1) AS last_upload_by_name
+               FROM gallery g
+               LEFT JOIN users cu ON cu.id = g.created_by
+              WHERE g.institutionId = ?
+              GROUP BY g.title, g.event_date
+              ORDER BY g.event_date DESC`,
             [instId]
         );
 
@@ -7513,7 +7518,11 @@ app.get('/api/admin/gallery/:instId', async (req, res) => {
                 event_date: r.event_date,
                 item_count: r.item_count,
                 cover_id:   hasPhoto ? r.newest_photo_id : null,
-                cover_type: hasPhoto ? 'photo' : 'none'
+                cover_type: hasPhoto ? 'photo' : 'none',
+                created_at:          r.created_at,
+                last_upload_at:      r.last_upload_at,
+                created_by_name:     r.created_by_name || null,
+                last_upload_by_name: r.last_upload_by_name || null
             };
         });
         res.json(albums);
@@ -7803,6 +7812,51 @@ app.delete('/api/admin/gallery/album/:instId/:title', async (req, res) => {
         res.json({ success: true });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
+
+// --- 19.6b Rename / re-date a whole album (Super Admin only) ----------
+//   Updates the title and/or event_date for EVERY item under the album's
+//   current title, so the folder's name and date change across all media
+//   while the photos/videos themselves stay intact. PUT on the same path as
+//   the GET/DELETE album routes — the method keeps them distinct.
+app.put('/api/admin/gallery/album/:instId/:title', async (req, res) => {
+    if (req.auth.role !== 'Super Admin' && req.auth.role !== 'Developer') {
+        return res.status(403).json({ error: "You don't have permission to edit albums." });
+    }
+    const instId = req.auth.role === 'Developer' ? req.params.instId : req.auth.institutionId;
+    const oldTitle = req.params.title;
+    const newTitle = (req.body.new_title || '').trim();
+    const newDate = req.body.new_event_date || null;
+
+    if (!newTitle) return res.status(400).json({ error: 'A folder name is required.' });
+    if (newDate && !/^\d{4}-\d{2}-\d{2}$/.test(newDate)) {
+        return res.status(400).json({ error: 'Invalid event date.' });
+    }
+
+    try {
+        // Block a silent merge into a DIFFERENT existing album. A case-only
+        // rename (same name, new casing) is allowed: the collation is
+        // case-insensitive, so 'title <> oldTitle' excludes it from the clash.
+        const [clash] = await db.execute(
+            'SELECT COUNT(*) AS c FROM gallery WHERE institutionId = ? AND title = ? AND title <> ?',
+            [instId, newTitle, oldTitle]
+        );
+        if (Number(clash[0].c) > 0) {
+            return res.status(409).json({ error: 'Another album already uses that name.' });
+        }
+
+        const sets = ['title = ?'];
+        const vals = [newTitle];
+        if (newDate) { sets.push('event_date = ?'); vals.push(newDate); }
+        vals.push(instId, oldTitle);
+
+        const [result] = await db.execute(
+            `UPDATE gallery SET ${sets.join(', ')} WHERE institutionId = ? AND title = ?`,
+            vals
+        );
+        res.json({ success: true, updated: result.affectedRows || 0 });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
 
 
 
