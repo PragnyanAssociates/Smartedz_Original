@@ -393,7 +393,7 @@ export default function Gallery() {
                       <div className="flex items-center gap-1.5 text-[10px] text-zinc-400">
                         <Clock className="size-3 shrink-0" />
                         <span className="truncate">
-                          Latest{album.last_upload_by_name ? ` by ${album.last_upload_by_name}` : ''} \u00b7 {fmtDateTimeIST(album.last_upload_at)}
+                          Latest{album.last_upload_by_name ? ` by ${album.last_upload_by_name}` : ''} · {fmtDateTimeIST(album.last_upload_at)}
                         </span>
                       </div>
                     )}
