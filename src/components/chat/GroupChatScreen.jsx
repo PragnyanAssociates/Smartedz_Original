@@ -157,6 +157,7 @@ const GroupChatScreen = ({ providedGroup, onBack, isEmbedded = false, onOpenSett
   const [videoErrors, setVideoErrors] = useState({});
   const [isGroupMenuVisible, setGroupMenuVisible] = useState(false);
   const [fullScreenImage, setFullScreenImage] = useState(null);
+  const [avatarPreview, setAvatarPreview] = useState(null); // { src, name } for the WhatsApp-style DP viewer
   const [listReady, setListReady] = useState(false); // hidden until positioned at the right message
 
   // Header search + shared-files drawer (both derived from this chat's messages).
@@ -947,7 +948,14 @@ useEffect(() => {
     const key = item.clientMessageId || (item.id ? item.id.toString() : undefined);
     return (
       <div key={key} className={`flex flex-row my-1 px-4 sm:px-6 items-start ${isMyMessage ? "justify-end" : "justify-start"}`}>
-        {!isMyMessage && <img src={getProfileImageSource(item.profile_image_url)} alt="User" className="size-8 rounded-full mr-2.5 mt-0.5 bg-zinc-200 flex-shrink-0 object-cover" />}
+        {!isMyMessage && (
+          <button type="button" title="View profile photo"
+            onClick={(e) => { e.stopPropagation(); setAvatarPreview({ src: getProfileImageSource(item.profile_image_url), name: item.full_name }); }}
+            className="mr-2.5 mt-0.5 shrink-0 rounded-full">
+            <img src={getProfileImageSource(item.profile_image_url)} alt={item.full_name || 'User'}
+              className="size-8 rounded-full bg-zinc-200 object-cover cursor-pointer hover:opacity-90 transition-opacity" />
+          </button>
+        )}
         
 <div className={`relative max-w-[85%] sm:max-w-[65%] cursor-pointer ${isMyMessage ? (isImageOrVideo ? "bg-white rounded-lg shadow-sm ring-1 ring-black/5" : `${THEME.myMessageBg} rounded-lg rounded-tr-none p-2.5`) : (isImageOrVideo ? "bg-white rounded-lg shadow-sm ring-1 ring-black/5" : `${THEME.otherMessageBg} rounded-lg rounded-tl-none p-2.5`)} ${item.is_deleted ? 'bg-zinc-50 border border-zinc-200 shadow-none' : ''}`}
           onContextMenu={(e) => onLongPressMessage(e, item)} 
@@ -1020,6 +1028,18 @@ useEffect(() => {
         document.body
       )}
 
+      {avatarPreview && createPortal(
+        <div className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-black/90 backdrop-blur-sm animate-in fade-in duration-200" onClick={() => setAvatarPreview(null)}>
+          <button className="absolute top-6 right-6 p-2 text-white/70 hover:text-white transition-colors bg-white/10 rounded-full" onClick={(e) => { e.stopPropagation(); setAvatarPreview(null); }}>
+            <X className="size-6" />
+          </button>
+          <img src={avatarPreview.src} alt={avatarPreview.name || 'Profile'} onClick={(e) => e.stopPropagation()}
+            className="w-[min(85vw,420px)] h-[min(85vw,420px)] object-cover rounded-2xl shadow-2xl ring-1 ring-white/10" />
+          {avatarPreview.name && <div className="mt-4 text-white text-base font-semibold">{avatarPreview.name}</div>}
+        </div>,
+        document.body
+      )}
+
       {renderOptionsModal()} 
       
       {/* Header */}
@@ -1050,30 +1070,11 @@ useEffect(() => {
             className={`p-2 rounded-full transition-colors ${isFilesOpen ? 'bg-primary/10 text-primary' : 'hover:bg-zinc-100 text-zinc-500'}`}>
             <FolderOpen className="size-5" />
           </button>
-          <div className="relative">
-          <button onClick={() => setGroupMenuVisible(!isGroupMenuVisible)} className="p-2 hover:bg-zinc-100 rounded-full transition-colors">
-              <MoreVertical className="size-5 text-zinc-500" />
+          <button onClick={() => { if (isEmbedded && onOpenSettings) { onOpenSettings(); } else { navigate(`/GroupSettingsScreen`, { state: { group } }); } }}
+            title="Group settings"
+            className="p-2 hover:bg-zinc-100 rounded-full transition-colors text-zinc-500">
+            <Settings className="size-5" />
           </button>
-          
-          {isGroupMenuVisible && (
-              <>
-                  <div className="fixed inset-0 z-40" onClick={() => setGroupMenuVisible(false)}></div>
-                  <div className="absolute right-0 top-full mt-2 bg-white rounded-md shadow-lg ring-1 ring-black/5 py-1 w-48 z-50 animate-in fade-in slide-in-from-top-2 duration-200">
-                      <button 
-                          className="w-full flex items-center gap-2.5 px-4 py-2.5 hover:bg-zinc-50 transition-colors text-left"
-                          onClick={() => { 
-                              setGroupMenuVisible(false); 
-                              if (isEmbedded && onOpenSettings) { onOpenSettings(); } 
-                              else { navigate(`/GroupSettingsScreen`, { state: { group } }); } 
-                          }}
-                      >
-                          <Settings className="size-4 text-zinc-500" />
-                          <span className="text-zinc-700 font-medium text-sm">Group Settings</span>
-                      </button>
-                  </div>
-              </>
-          )}
-          </div>
         </div>
       </div>
 

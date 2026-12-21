@@ -11574,14 +11574,16 @@ async function canPostToGroup(conn, userId, groupId) {
     }
 
     const isCreator = String(groupRow.created_by) === String(userId);
-    if (groupRow.is_read_only == 1 && !isSystemAdmin && !isCreator) {
-        return { ok: false, code: 403, message: 'Only admins can send messages in this group.' };
-    }
 
     const [memberRows] = await conn.execute(
-        'SELECT user_id FROM group_members WHERE group_id = ? AND user_id = ?',
+        'SELECT user_id, is_admin FROM group_members WHERE group_id = ? AND user_id = ?',
         [groupId, userId]
     );
+    const isGroupAdmin = isCreator || (memberRows.length > 0 && memberRows[0].is_admin == 1);
+
+    if (groupRow.is_read_only == 1 && !isSystemAdmin && !isGroupAdmin) {
+        return { ok: false, code: 403, message: 'Only admins can send messages in this group.' };
+    }
     if (memberRows.length === 0 && !isSystemAdmin) {
         return { ok: false, code: 403, message: 'You are not a member of this group.' };
     }
@@ -11633,9 +11635,17 @@ const checkGroupPermission = (action) => async (req, res, next) => {
             return next();
         }
 
-        // Creator of the group can still edit/delete their own group
+        // Creator OR a promoted group admin can edit/delete / manage the group.
         if ((action === 'edit' || action === 'delete') && req.params.groupId) {
-            if (String(req._groupCreatedBy) === String(userId)) {
+            let isGroupAdmin = String(req._groupCreatedBy) === String(userId);
+            if (!isGroupAdmin) {
+                const [adm] = await db.execute(
+                    'SELECT is_admin FROM group_members WHERE group_id = ? AND user_id = ?',
+                    [req.params.groupId, userId]
+                );
+                isGroupAdmin = adm.length > 0 && adm[0].is_admin == 1;
+            }
+            if (isGroupAdmin) {
                 req.isAdminEquivalent = false;
                 req.actorRole = role;
                 req.actorInstId = institutionId;
@@ -11922,7 +11932,7 @@ app.get('/api/groups/:groupId/members', async (req, res) => {
         if (!sameTenant(req, grp[0].institutionId)) return res.status(403).json({ message: 'This group belongs to another institution.' });
 
         const [members] = await db.execute(`
-            SELECT u.id, u.name, u.role, u.profile_pic
+            SELECT u.id, u.name, u.role, u.profile_pic, gm.is_admin
               FROM users u
               JOIN group_members gm ON u.id = gm.user_id
              WHERE gm.group_id = ?
@@ -12029,6 +12039,31 @@ app.delete('/api/groups/:groupId/members/:memberId', checkGroupPermission('edit'
     } catch (error) {
         console.error('Error removing member:', error);
         res.status(500).json({ message: 'Error removing member.' });
+    }
+});
+
+// --- 5.4 Promote / demote a member as a group admin ---
+//   Any current admin (creator, a promoted admin, a user with edit permission,
+//   or a system admin) may toggle another member's admin status. The group
+//   creator is always an admin and can't be demoted.
+app.patch('/api/groups/:groupId/members/:memberId/admin', checkGroupPermission('edit'), async (req, res) => {
+    const { groupId, memberId } = req.params;
+    const makeAdmin = req.body && req.body.makeAdmin ? 1 : 0;
+    try {
+        const [grp] = await db.execute('SELECT created_by FROM `groups` WHERE id = ?', [groupId]);
+        if (grp.length === 0) return res.status(404).json({ message: 'Group not found.' });
+        if (String(grp[0].created_by) === String(memberId)) {
+            return res.status(400).json({ message: 'The group creator is always an admin.' });
+        }
+        const [result] = await db.execute(
+            'UPDATE group_members SET is_admin = ? WHERE group_id = ? AND user_id = ?',
+            [makeAdmin, groupId, memberId]
+        );
+        if (result.affectedRows === 0) return res.status(404).json({ message: 'That member is not in this group.' });
+        res.json({ message: makeAdmin ? 'Member is now a group admin.' : 'Admin rights removed.' });
+    } catch (error) {
+        console.error('Error updating member admin status:', error);
+        res.status(500).json({ message: 'Failed to update admin status.' });
     }
 });
 

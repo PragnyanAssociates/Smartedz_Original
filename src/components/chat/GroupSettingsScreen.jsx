@@ -7,7 +7,7 @@ import { useAuth } from "../../context/AuthContext.jsx";
 import { usePermissions } from "../../Screens/PermissionsContext"; 
 import { MdArrowBack } from 'react-icons/md';
 import apiClient from '../../api/client';
-import { Camera, Save, Trash2, Eye, EyeOff, Megaphone, Loader2, UserPlus, X, Check, ChevronDown, ChevronRight } from 'lucide-react';
+import { Camera, Save, Trash2, Eye, EyeOff, Megaphone, Loader2, UserPlus, X, Check, ChevronDown, ChevronRight, MoreVertical, ShieldCheck } from 'lucide-react';
 import { getProfileImageSource } from '../../utils/imageHelpers';
 
 const GroupSettingsScreen = ({ group: propGroup, isEmbedded, onBack, onGroupDeleted }) => {
@@ -41,9 +41,12 @@ const GroupSettingsScreen = ({ group: propGroup, isEmbedded, onBack, onGroupDele
   const [expandedSection, setExpandedSection] = useState(null); // Accordion state
   
   const [isAddingMembers, setIsAddingMembers] = useState(false);
+  const [memberMenuId, setMemberMenuId] = useState(null);
 
   const hasEditRights = (user?.id === group.created_by) || canEdit || isAllAccess;
   const hasDeleteRights = (user?.id === group.created_by) || canDelete || isAllAccess;
+  const iAmGroupAdmin = members.some(m => String(m.id) === String(user?.id) && (m.is_admin === 1 || m.is_admin === true));
+  const canManageMembers = hasEditRights || iAmGroupAdmin;
 
   const fetchMembers = async () => {
     setIsLoadingMembers(true);
@@ -184,6 +187,17 @@ useEffect(() => {
       alert('Error: ' + (error.response?.data?.message || 'Failed to add members'));
     } finally {
       setIsAddingMembers(false);
+    }
+  };
+
+  const handleToggleAdmin = async (member) => {
+    const makeAdmin = !(member.is_admin === 1 || member.is_admin === true);
+    try {
+      await apiClient.patch(`/groups/${group.id}/members/${member.id}/admin`, { makeAdmin });
+      setMembers(prev => prev.map(m => m.id === member.id ? { ...m, is_admin: makeAdmin ? 1 : 0 } : m));
+      setMemberMenuId(null);
+    } catch (error) {
+      alert('Error: ' + (error.response?.data?.message || 'Failed to update admin.'));
     }
   };
 
@@ -377,7 +391,7 @@ useEffect(() => {
                 <h3 className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider flex items-center gap-1">
                 Group Members ({members.length})
                 </h3>
-                {hasEditRights && (
+                {canManageMembers && (
                     <button onClick={() => setIsAddModalOpen(true)} className="flex items-center gap-1.5 text-xs font-semibold text-primary hover:bg-primary/10 px-2 py-1 rounded-md transition-colors">
                         <UserPlus className="size-3.5" /> Add Members
                     </button>
@@ -388,29 +402,50 @@ useEffect(() => {
               <div className="flex justify-center p-4"><Loader2 className="size-5 animate-spin text-zinc-400" /></div>
             ) : (
               <div className="space-y-2 max-h-60 overflow-y-auto custom-scrollbar pr-2">
-                {members.map(member => (
+                {members.map(member => {
+                  const isCreatorMember = member.id === group.created_by;
+                  const isMemberAdmin = isCreatorMember || member.is_admin === 1 || member.is_admin === true;
+                  const menuOpen = memberMenuId === member.id;
+                  return (
                   <div key={member.id} className="flex items-center justify-between bg-white border border-zinc-100 p-2.5 rounded-lg shadow-sm group">
                     <div className="flex items-center gap-3 min-w-0">
                         <img src={getProfileImageSource(member.profile_pic)} alt={member.name} className="size-9 rounded-full bg-zinc-100 object-cover shrink-0 border border-zinc-200" />
                         <div className="flex flex-col min-w-0">
                         <span className="text-sm font-semibold text-zinc-900 truncate">
-                            {member.name} {member.id === group.created_by && <span className="text-[10px] text-primary ml-1 bg-primary/10 px-1.5 py-0.5 rounded-full">Admin</span>}
+                            {member.name} {isMemberAdmin && <span className="text-[10px] text-primary ml-1 bg-primary/10 px-1.5 py-0.5 rounded-full">Admin</span>}
                         </span>
                         <span className="text-[10px] font-medium text-zinc-500 uppercase tracking-wider">{member.role}</span>
                         </div>
                     </div>
-                    
-                    {hasEditRights && member.id !== group.created_by && (
-                        <button 
-                            onClick={() => handleRemoveMember(member.id, member.name)}
-                            className="p-1.5 text-zinc-300 hover:text-red-500 hover:bg-red-50 rounded-md opacity-0 group-hover:opacity-100 transition-all shrink-0"
-                            title="Remove Member"
-                        >
-                            <Trash2 className="size-4" />
+
+                    {canManageMembers && !isCreatorMember && (
+                      <div className="relative shrink-0">
+                        <button onClick={() => setMemberMenuId(menuOpen ? null : member.id)}
+                          className="p-1.5 text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 rounded-md transition-colors" title="Member options">
+                          <MoreVertical className="size-4" />
                         </button>
+                        {menuOpen && (
+                          <>
+                            <div className="fixed inset-0 z-40" onClick={() => setMemberMenuId(null)} />
+                            <div className="absolute right-0 top-full mt-1 bg-white rounded-md shadow-lg ring-1 ring-black/5 py-1 w-48 z-50 animate-in fade-in slide-in-from-top-1 duration-150">
+                              <button onClick={() => handleToggleAdmin(member)}
+                                className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-zinc-50 transition-colors text-left">
+                                <ShieldCheck className="size-4 text-primary shrink-0" />
+                                <span className="text-sm font-medium text-zinc-700">{(member.is_admin === 1 || member.is_admin === true) ? 'Dismiss as admin' : 'Make admin'}</span>
+                              </button>
+                              <button onClick={() => { setMemberMenuId(null); handleRemoveMember(member.id, member.name); }}
+                                className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 transition-colors text-left">
+                                <Trash2 className="size-4 text-red-500 shrink-0" />
+                                <span className="text-sm font-medium text-red-600">Remove from group</span>
+                              </button>
+                            </div>
+                          </>
+                        )}
+                      </div>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </div>
