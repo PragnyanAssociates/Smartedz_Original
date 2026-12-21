@@ -11500,11 +11500,13 @@ const CHAT_MESSAGE_SELECT = `
         u.role,
         u.profile_pic AS profile_image_url,
         u.roll_no,
+        CASE WHEN sc.section IS NOT NULL AND sc.section != '' THEN CONCAT(sc.className, ' - ', sc.section) ELSE sc.className END AS class_group,
         reply_m.message_text AS reply_text,
         reply_m.message_type AS reply_type,
         reply_u.name AS reply_sender_name
       FROM group_chat_messages m
       JOIN users u ON m.user_id = u.id
+      LEFT JOIN classes sc ON u.class_id = sc.id
       LEFT JOIN group_chat_messages reply_m ON m.reply_to_message_id = reply_m.id
       LEFT JOIN users reply_u ON reply_m.user_id = reply_u.id
      WHERE m.id = ?
@@ -12121,11 +12123,13 @@ app.get('/api/groups/:groupId/history', async (req, res) => {
                 u.role,
                 u.profile_pic AS profile_image_url,
                 u.roll_no,
+                CASE WHEN sc.section IS NOT NULL AND sc.section != '' THEN CONCAT(sc.className, ' - ', sc.section) ELSE sc.className END AS class_group,
                 reply_m.message_text AS reply_text,
                 reply_m.message_type AS reply_type,
                 reply_u.name AS reply_sender_name
               FROM group_chat_messages m
               JOIN users u ON m.user_id = u.id
+              LEFT JOIN classes sc ON u.class_id = sc.id
               LEFT JOIN group_chat_messages reply_m ON m.reply_to_message_id = reply_m.id
               LEFT JOIN users reply_u ON reply_m.user_id = reply_u.id
              WHERE m.group_id = ${groupIdNum}

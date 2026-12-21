@@ -815,6 +815,19 @@ useEffect(() => {
     const isFile = item.message_type === 'file' && !item.is_deleted;
     const messageTime = new Date(item.timestamp).toLocaleTimeString('en-US', { hour: "numeric", minute: "2-digit", hour12: true });
 
+    // Who's chatting: Name · Role (· Class · Roll for students, · Subject for teachers).
+    const senderRole = (item.role || '').trim();
+    const senderRoleLower = senderRole.toLowerCase();
+    const senderMetaParts = [];
+    if (senderRole) senderMetaParts.push(senderRole);
+    if (senderRoleLower.includes('student')) {
+      if (item.class_group) senderMetaParts.push(item.class_group);
+      if (item.roll_no) senderMetaParts.push(`Roll ${item.roll_no}`);
+    } else if (senderRoleLower.includes('teacher')) {
+      if (item.subjects) senderMetaParts.push(item.subjects);
+    }
+    const senderMeta = senderMetaParts.join(' \u00b7 ');
+
     const busy = ['preparing', 'uploading', 'processing'].includes(item.status);
     const failed = item.status === 'failed';
     const statusLabel =
@@ -943,7 +956,12 @@ useEffect(() => {
           
           {!!item.is_pinned && !item.is_deleted && <div className="absolute -top-2 -right-2 bg-amber-100 text-amber-600 rounded-full p-1 shadow-sm border border-amber-200"><Pin className="size-3" /></div>}
           
-        {!isMyMessage && !item.is_deleted && <div className={`text-[11px] font-semibold text-zinc-500 mb-1 ${isImageOrVideo || isFile ? 'px-2 pt-1.5' : ''}`}>{item.full_name}</div>}
+        {!isMyMessage && !item.is_deleted && (
+            <div className={`mb-1 leading-tight ${isImageOrVideo || isFile ? 'px-2 pt-1.5' : ''}`}>
+              <span className="text-[11px] font-semibold text-zinc-700">{item.full_name}</span>
+              {senderMeta && <span className="text-[10px] font-medium text-zinc-400 ml-1.5">{senderMeta}</span>}
+            </div>
+          )}
           {!!item.reply_to_message_id && !isImageOrVideo && !item.is_deleted && <div className="mb-2 p-2 rounded-md border-l-4 bg-black/5 border-primary"><div className="text-[11px] font-semibold text-primary mb-0.5">{item.reply_sender_name}</div><div className="text-xs text-zinc-600 truncate">{item.reply_type === 'text' ? item.reply_text : 'Media'}</div></div>}
           
           {renderContent()}
