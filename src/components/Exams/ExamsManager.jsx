@@ -174,11 +174,10 @@ export default function ExamsManager({ canManage }) {
   return (
     <div className="space-y-6 animate-in fade-in duration-500">
 
-      {/* Filters + Create */}
-      {(exams.length > 0 || canManage) && (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
-          {exams.length > 0 ? (
-            <div className="flex flex-col sm:flex-row gap-3 w-full sm:w-auto sm:items-center">
+      {/* Filters + Search + Create — search stays visible even with no exams (like Exam Schedules) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-4">
+        <div className="flex flex-col sm:flex-row gap-3 w-full sm:w-auto sm:items-center">
+          {exams.length > 0 && (
             <div className="grid grid-cols-2 sm:flex sm:flex-row gap-3 w-full sm:w-auto">
               <div className="relative w-full sm:w-44">
                 <select value={classFilter} onChange={e => onClassFilterChange(e.target.value)}
@@ -204,22 +203,21 @@ export default function ExamsManager({ canManage }) {
                 </button>
               )}
             </div>
-            <div className="relative w-full sm:w-60">
-              <Search className="size-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search exams..."
-                className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-9 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-colors shadow-sm" />
-            </div>
-            </div>
-          ) : <span />}
-
-          {canManage && (
-            <button onClick={() => { setEditingExam(null); setView('create'); }}
-              className="h-9 bg-primary hover:bg-primary/90 text-white px-4 rounded-md text-xs font-semibold flex items-center justify-center gap-2 shadow-sm transition-colors w-full sm:w-auto shrink-0">
-              <Plus className="size-4" /> Create Online Exam
-            </button>
           )}
+          <div className="relative w-full sm:w-60">
+            <Search className="size-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search exams..."
+              className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-9 pr-3 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-colors shadow-sm" />
+          </div>
         </div>
-      )}
+
+        {canManage && (
+          <button onClick={() => { setEditingExam(null); setView('create'); }}
+            className="h-9 bg-primary hover:bg-primary/90 text-white px-4 rounded-md text-xs font-semibold flex items-center justify-center gap-2 shadow-sm transition-colors w-full sm:w-auto shrink-0">
+            <Plus className="size-4" /> Create Online Exam
+          </button>
+        )}
+      </div>
 
       {loading ? (
         <div className="h-64 flex items-center justify-center">
@@ -229,9 +227,9 @@ export default function ExamsManager({ canManage }) {
         <div className="bg-white p-12 rounded-lg ring-1 ring-black/5 border-dashed text-center flex flex-col items-center">
           <FileText className="size-10 text-zinc-300 mb-3" />
           <p className="text-zinc-500 text-sm font-medium">
-            {hasActiveFilter ? 'No exams match these filters.' : 'No exams created yet.'}
+            {exams.length > 0 && hasActiveFilter ? 'No exams match these filters.' : 'No exams created yet.'}
           </p>
-          {hasActiveFilter ? (
+          {exams.length > 0 && hasActiveFilter ? (
             <button onClick={() => { setClassFilter(''); setSubjectFilter(''); setSearch(''); }}
               className="text-xs font-semibold text-primary hover:underline mt-2">
               Clear filters

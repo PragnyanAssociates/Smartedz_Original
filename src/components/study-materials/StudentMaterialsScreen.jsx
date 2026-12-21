@@ -5,7 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { 
   FolderOpen, Download, ExternalLink, FlaskConical, Calculator, 
   BookOpen, Languages, Activity, Book, Search, Loader2, Eye, User, Clock,
-  X, Info, FileText
+  X, Info, FileText, LayoutGrid, List
 } from 'lucide-react';
 
 // Render a UTC timestamp (Railway stores UTC) as IST for display.
@@ -179,6 +179,12 @@ export default function StudentMaterialsScreen() {
   const [query, setQuery] = useState("");
   const [viewingMaterial, setViewingMaterial] = useState(null);
 
+  // Card is the default layout; the choice is remembered per browser.
+  const [viewMode, setViewMode] = useState(() => {
+    try { return localStorage.getItem('smartedz:smStudentView') || 'card'; } catch (_) { return 'card'; }
+  });
+  const setView = (m) => { setViewMode(m); try { localStorage.setItem('smartedz:smStudentView', m); } catch (_) {} };
+
   const fetchMaterials = useCallback(async () => {
     if (!user?.id) return;
     
@@ -219,6 +225,21 @@ export default function StudentMaterialsScreen() {
           <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search materials..."
             className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-9 pr-4 text-sm outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors placeholder:text-zinc-400" />
         </div>
+        {/* Card / List view toggle — card is the default */}
+        <div className="flex items-center gap-1 bg-zinc-100/80 p-1 rounded-md shrink-0 self-start sm:self-auto">
+          <button onClick={() => setView('card')} title="Card view"
+            className={`size-7 flex items-center justify-center rounded transition-colors ${
+              viewMode === 'card' ? 'bg-white text-primary shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
+            }`}>
+            <LayoutGrid className="size-4" />
+          </button>
+          <button onClick={() => setView('list')} title="List view"
+            className={`size-7 flex items-center justify-center rounded transition-colors ${
+              viewMode === 'list' ? 'bg-white text-primary shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
+            }`}>
+            <List className="size-4" />
+          </button>
+        </div>
       </div>
       <div className="flex-1">
         {isLoading ? (
@@ -230,7 +251,7 @@ export default function StudentMaterialsScreen() {
             <FolderOpen className="size-10 text-zinc-300 mb-3" />
             <p className="text-zinc-500 text-sm font-medium">No study materials available right now.</p>
           </div>
-        ) : (
+        ) : viewMode === 'card' ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
             {filteredMaterials.map((item) => {
               const Icon = getSubjectIcon(item.subject_name);
@@ -299,6 +320,61 @@ export default function StudentMaterialsScreen() {
                 </div>
               );
             })}
+          </div>
+        ) : (
+          <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-x-auto custom-scrollbar">
+            <table className="w-full text-left border-collapse min-w-[720px]">
+              <thead className="bg-zinc-50/80">
+                <tr>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100">Material</th>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100">Type</th>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100">Subject</th>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100">Uploaded By</th>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100">Attached</th>
+                  <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100 text-right">Open</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-zinc-100">
+                {filteredMaterials.map((item) => {
+                  const Icon = getSubjectIcon(item.subject_name);
+                  const aesthetics = getSubjectAesthetics(item.subject_name);
+                  const fileCount = materialFiles(item).length;
+                  const hasLink = !!item.external_link;
+                  return (
+                    <tr key={item.id} className="hover:bg-zinc-50/60 transition-colors group">
+                      <td className="px-5 py-4">
+                        <div className="flex items-center gap-3">
+                          <div className={`size-9 rounded-lg flex items-center justify-center shrink-0 ring-1 ring-inset ${aesthetics.bg}`}>
+                            <Icon className="size-5" />
+                          </div>
+                          <div className="font-semibold text-zinc-900 text-sm break-words">{item.title}</div>
+                        </div>
+                      </td>
+                      <td className="px-5 py-4 text-xs font-medium text-zinc-600 whitespace-nowrap">{item.material_type}</td>
+                      <td className="px-5 py-4 text-xs font-medium text-zinc-600">{item.subject_name || '\u2014'}</td>
+                      <td className="px-5 py-4 text-xs font-medium text-zinc-600 whitespace-nowrap">
+                        <div>{item.uploaded_by_name || '\u2014'}</div>
+                        {item.created_at && <div className="text-[11px] text-zinc-400 mt-0.5">{fmtIST(item.created_at)}</div>}
+                      </td>
+                      <td className="px-5 py-4 text-xs font-medium text-zinc-500 whitespace-nowrap">
+                        {(() => {
+                          if (fileCount > 0 && hasLink) return `${fileCount} file${fileCount > 1 ? 's' : ''} + link`;
+                          if (fileCount > 0) return `${fileCount} file${fileCount > 1 ? 's' : ''}`;
+                          if (hasLink) return 'Link';
+                          return '\u2014';
+                        })()}
+                      </td>
+                      <td className="px-5 py-4 text-right whitespace-nowrap">
+                        <button onClick={() => setViewingMaterial(item)}
+                          className="h-8 px-3 bg-primary hover:bg-primary/90 text-white rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors">
+                          <FolderOpen className="size-3.5" /> Open
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         )}
       </div>

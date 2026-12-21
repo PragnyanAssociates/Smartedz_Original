@@ -1468,6 +1468,7 @@ function PersonalTimetable({ user, mode }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [help, setHelp] = useState(false);
+  const [downloading, setDownloading] = useState(false);
   const { activeYearName, known: yearKnown } = useActiveYearName(user);
 
   const fetchMine = useCallback(async () => {
@@ -1532,6 +1533,36 @@ function PersonalTimetable({ user, mode }) {
     );
   }
 
+  // Download the personal timetable as the same board-ready A4 PNG the
+  // managers get — students see subject + teacher, teachers see class + subject.
+  const handleDownloadMine = () => {
+    const label = mode === 'student'
+      ? (data.class_label || 'My Class')
+      : (user?.name || 'My');
+    setDownloading(true);
+    try {
+      downloadTimetablePNG({
+        title: `${label} \u2014 Timetable`,
+        subtitle: activeYearName ? `Academic Year: ${activeYearName}` : '',
+        days: workingDays,
+        periods: sortedPeriods,
+        getCell: (d, p) => {
+          if (p.is_break) return { isBreak: true };
+          const c = cellMap[`${d.id}-${p.id}`];
+          if (!c) return {};
+          if (mode === 'student') {
+            return { line1: c.subject_name || '', line2: c.teacher_name || '', room: c.room_no || '' };
+          }
+          return {
+            line1: c.className ? `${c.className}${c.section ? ' - ' + c.section : ''}` : '',
+            line2: c.subject_name || '',
+            room: c.room_no || ''
+          };
+        }
+      }, `Timetable_${label}_${activeYearName || ''}.png`.replace(/[^a-z0-9._-]+/gi, '_'));
+    } finally { setDownloading(false); }
+  };
+
   return (
     <div className="w-full py-6 lg:py-8 px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12">
       <header className="mb-6 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
@@ -1562,6 +1593,10 @@ function PersonalTimetable({ user, mode }) {
           )}
         </div>
         <div className="flex items-center gap-2 self-start sm:self-auto shrink-0">
+          <button onClick={handleDownloadMine} disabled={downloading}
+            className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-700 bg-white hover:text-primary hover:border-primary/30 ring-1 ring-zinc-200 px-2.5 py-1.5 rounded-md hover:bg-zinc-50 transition-colors disabled:opacity-60 shadow-sm">
+            <Download className="size-3.5" /> {downloading ? 'Preparing...' : 'Download'}
+          </button>
           <button onClick={() => setHelp(true)}
             className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-500 hover:text-primary ring-1 ring-zinc-200 px-2.5 py-1.5 rounded-md hover:bg-zinc-50 transition-colors">
             <HelpCircle className="size-3.5" /> User Guide

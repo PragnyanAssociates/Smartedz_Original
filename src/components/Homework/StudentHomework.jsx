@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { API_BASE_URL } from '../../apiConfig';
 import {
   Loader2, Upload, FileText, Eye, Trash2, Edit, Paperclip,
-  CheckCircle2, Clock, XCircle, BookOpen, X, ClipboardList, Send, User
+  CheckCircle2, Clock, XCircle, BookOpen, X, ClipboardList, Send, User, Search
 } from 'lucide-react';
 import { fmtDate, fileToBase64, statusStyle } from './HwUtils';
 import FileViewer from './FileViewer';
@@ -44,6 +44,7 @@ export default function StudentHomework() {
   const [loading, setLoading]   = useState(true);
   const [selectedId, setSelId]  = useState(null);
   const [filter, setFilter]     = useState('All');
+  const [query, setQuery]       = useState('');
   const [busy, setBusy]         = useState(null);   // homework id being acted on
   const [writingFor, setWriting] = useState(null);  // homework obj for written screen
 
@@ -72,10 +73,18 @@ export default function StudentHomework() {
   }, [items, selectedId]);
 
   const filtered = useMemo(() => {
-    if (filter === 'All') return items;
-    if (filter === 'Pending') return items.filter(i => !i.submission_id);
-    return items.filter(i => i.submission_id);   // Completed
-  }, [items, filter]);
+    let list = items;
+    if (filter === 'Pending') list = list.filter(i => !i.submission_id);
+    else if (filter === 'Completed') list = list.filter(i => i.submission_id);
+    const q = query.trim().toLowerCase();
+    if (q) {
+      list = list.filter(i =>
+        (i.title || '').toLowerCase().includes(q) ||
+        (i.subject_name || '').toLowerCase().includes(q) ||
+        (i.created_by_name || '').toLowerCase().includes(q));
+    }
+    return list;
+  }, [items, filter, query]);
 
   const selected = useMemo(
     () => items.find(i => i.id === selectedId) || null,
@@ -163,7 +172,7 @@ export default function StudentHomework() {
         
         {/* List panel */}
         <div className="lg:col-span-4 xl:col-span-4 flex flex-col bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-hidden h-[60vh] lg:h-[calc(100vh-160px)] shrink-0">
-          <div className="p-3 border-b border-zinc-100 bg-zinc-50/50">
+          <div className="p-3 border-b border-zinc-100 bg-zinc-50/50 space-y-2">
             <div className="flex bg-zinc-100/80 p-1 rounded-md overflow-x-auto custom-scrollbar">
               {['All', 'Pending', 'Completed'].map(f => (
                 <button key={f} onClick={() => setFilter(f)}
@@ -174,11 +183,25 @@ export default function StudentHomework() {
                 </button>
               ))}
             </div>
+            <div className="relative">
+              <Search className="size-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input type="text" value={query} onChange={e => setQuery(e.target.value)}
+                placeholder="Search homework..."
+                className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-9 pr-8 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors" />
+              {query && (
+                <button onClick={() => setQuery('')} title="Clear"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 transition-colors">
+                  <X className="size-3.5" />
+                </button>
+              )}
+            </div>
           </div>
           <div className="flex-1 overflow-y-auto custom-scrollbar divide-y divide-zinc-100">
             {filtered.length === 0 ? (
               <div className="p-8 flex flex-col items-center justify-center h-full text-center">
-                <p className="text-zinc-400 text-sm font-medium">No assignments here.</p>
+                <p className="text-zinc-400 text-sm font-medium">
+                  {query.trim() ? 'No homework matches your search.' : 'No assignments here.'}
+                </p>
               </div>
             ) : filtered.map(it => {
               const overdue = !it.submission_id && new Date(it.due_date) < new Date();

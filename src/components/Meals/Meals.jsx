@@ -552,7 +552,16 @@ function MenuTab({ data, canEdit, slots, getCell, setCell }) {
   if (!canEdit) {
     return (
       <div className="space-y-4">
-        <MenuMeta meta={data.menuMeta} />
+        {/* Audit line + a Download button so read-only users can print the week too */}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+          <MenuMeta meta={data.menuMeta} />
+          {slots.length > 0 && (
+            <button onClick={() => downloadWeeklyMenuPNG({ slots, getCell, title: 'Weekly Meal Menu' })}
+              className="h-9 px-5 rounded-md font-semibold text-xs flex items-center justify-center gap-2 transition-colors shadow-sm bg-white text-zinc-700 ring-1 ring-zinc-200 hover:bg-zinc-50 w-full sm:w-auto sm:ml-auto shrink-0">
+              <Download className="size-4 shrink-0" /> Download
+            </button>
+          )}
+        </div>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {DAYS.map((day, dayIndex) => (
             <div key={day} className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-hidden flex flex-col">

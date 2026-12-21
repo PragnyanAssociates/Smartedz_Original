@@ -1,9 +1,9 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { API_BASE_URL } from '../../apiConfig';
 import {
   Loader2, Play, ArrowLeft, ArrowRight, HelpCircle, CheckCircle2,
-  Clock, ChevronRight, Send, BookOpen, User
+  Clock, ChevronRight, Send, BookOpen, User, Search, X
 } from 'lucide-react';
 
 // =====================================================================
@@ -50,6 +50,19 @@ function ExamList({ onTake, onResult }) {
   const { user } = useAuth();
   const [exams, setExams]     = useState([]);
   const [loading, setLoading] = useState(true);
+  const [query, setQuery]     = useState('');
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return exams;
+    return exams.filter(e =>
+      (e.title || '').toLowerCase().includes(q) ||
+      (e.className || '').toLowerCase().includes(q) ||
+      (e.section || '').toLowerCase().includes(q) ||
+      (e.subject_name || '').toLowerCase().includes(q) ||
+      (e.teacher_name || '').toLowerCase().includes(q) ||
+      (e.created_by_name || '').toLowerCase().includes(q));
+  }, [exams, query]);
 
   const load = useCallback(async () => {
     if (!user?.id) return;
@@ -67,18 +80,35 @@ function ExamList({ onTake, onResult }) {
   if (loading) {
     return <div className="h-64 flex items-center justify-center"><Loader2 className="animate-spin size-8 text-primary" /></div>;
   }
-  
-  if (exams.length === 0) {
-    return (
-      <div className="bg-white p-12 rounded-lg ring-1 ring-black/5 border-dashed text-center flex flex-col items-center">
-        <BookOpen className="size-10 text-zinc-300 mb-3" />
-        <p className="text-zinc-500 text-sm font-medium">No exams available for you right now.</p>
-      </div>
-    );
-  }
 
   return (
-    <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-x-auto custom-scrollbar animate-in fade-in duration-500">
+    <div className="space-y-4 animate-in fade-in duration-500">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+        <div className="relative w-full sm:w-72 shrink-0">
+          <Search className="size-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input type="text" value={query} onChange={e => setQuery(e.target.value)}
+            placeholder="Search exams..."
+            className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-9 pr-8 text-sm text-zinc-900 placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors" />
+          {query && (
+            <button onClick={() => setQuery('')} title="Clear"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 transition-colors">
+              <X className="size-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+      {exams.length === 0 ? (
+        <div className="bg-white p-12 rounded-lg ring-1 ring-black/5 border-dashed text-center flex flex-col items-center">
+          <BookOpen className="size-10 text-zinc-300 mb-3" />
+          <p className="text-zinc-500 text-sm font-medium">No exams available for you right now.</p>
+        </div>
+      ) : filtered.length === 0 ? (
+        <div className="bg-white p-12 rounded-lg ring-1 ring-black/5 border-dashed text-center flex flex-col items-center">
+          <BookOpen className="size-10 text-zinc-300 mb-3" />
+          <p className="text-zinc-500 text-sm font-medium">No exams match your search.</p>
+        </div>
+      ) : (
+      <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-x-auto custom-scrollbar">
       <table className="w-full text-left border-collapse min-w-[760px]">
         <thead className="bg-zinc-50/50">
           <tr>
@@ -88,7 +118,7 @@ function ExamList({ onTake, onResult }) {
           </tr>
         </thead>
         <tbody className="divide-y divide-zinc-100">
-          {exams.map(e => (
+          {filtered.map(e => (
             <tr key={e.exam_id} className="hover:bg-zinc-50/60 transition-colors">
               <td className="px-5 py-4 min-w-[220px]">
                 <div className="font-medium text-zinc-900 text-sm truncate">{e.title}</div>
@@ -131,6 +161,8 @@ function ExamList({ onTake, onResult }) {
           ))}
         </tbody>
       </table>
+      </div>
+      )}
     </div>
   );
 }
