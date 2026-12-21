@@ -41,7 +41,7 @@ const GroupSettingsScreen = ({ group: propGroup, isEmbedded, onBack, onGroupDele
   const [expandedSection, setExpandedSection] = useState(null); // Accordion state
   
   const [isAddingMembers, setIsAddingMembers] = useState(false);
-  const [memberMenuId, setMemberMenuId] = useState(null);
+  const [memberMenu, setMemberMenu] = useState(null); // { member, top, left } for the member-actions popup
 
   const hasEditRights = (user?.id === group.created_by) || canEdit || isAllAccess;
   const hasDeleteRights = (user?.id === group.created_by) || canDelete || isAllAccess;
@@ -195,7 +195,7 @@ useEffect(() => {
     try {
       await apiClient.patch(`/groups/${group.id}/members/${member.id}/admin`, { makeAdmin });
       setMembers(prev => prev.map(m => m.id === member.id ? { ...m, is_admin: makeAdmin ? 1 : 0 } : m));
-      setMemberMenuId(null);
+      setMemberMenu(null);
     } catch (error) {
       alert('Error: ' + (error.response?.data?.message || 'Failed to update admin.'));
     }
@@ -405,7 +405,6 @@ useEffect(() => {
                 {members.map(member => {
                   const isCreatorMember = member.id === group.created_by;
                   const isMemberAdmin = isCreatorMember || member.is_admin === 1 || member.is_admin === true;
-                  const menuOpen = memberMenuId === member.id;
                   return (
                   <div key={member.id} className="flex items-center justify-between bg-white border border-zinc-100 p-2.5 rounded-lg shadow-sm group">
                     <div className="flex items-center gap-3 min-w-0">
@@ -419,29 +418,19 @@ useEffect(() => {
                     </div>
 
                     {canManageMembers && !isCreatorMember && (
-                      <div className="relative shrink-0">
-                        <button onClick={() => setMemberMenuId(menuOpen ? null : member.id)}
-                          className="p-1.5 text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 rounded-md transition-colors" title="Member options">
-                          <MoreVertical className="size-4" />
-                        </button>
-                        {menuOpen && (
-                          <>
-                            <div className="fixed inset-0 z-40" onClick={() => setMemberMenuId(null)} />
-                            <div className="absolute right-0 top-full mt-1 bg-white rounded-md shadow-lg ring-1 ring-black/5 py-1 w-48 z-50 animate-in fade-in slide-in-from-top-1 duration-150">
-                              <button onClick={() => handleToggleAdmin(member)}
-                                className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-zinc-50 transition-colors text-left">
-                                <ShieldCheck className="size-4 text-primary shrink-0" />
-                                <span className="text-sm font-medium text-zinc-700">{(member.is_admin === 1 || member.is_admin === true) ? 'Dismiss as admin' : 'Make admin'}</span>
-                              </button>
-                              <button onClick={() => { setMemberMenuId(null); handleRemoveMember(member.id, member.name); }}
-                                className="w-full flex items-center gap-2.5 px-3 py-2 hover:bg-red-50 transition-colors text-left">
-                                <Trash2 className="size-4 text-red-500 shrink-0" />
-                                <span className="text-sm font-medium text-red-600">Remove from group</span>
-                              </button>
-                            </div>
-                          </>
-                        )}
-                      </div>
+                      <button onClick={(e) => {
+                          const r = e.currentTarget.getBoundingClientRect();
+                          const W = 192, H = 104;
+                          let left = r.right - W;
+                          let top = r.bottom + 6;
+                          if (left < 8) left = 8;
+                          if (left + W > window.innerWidth - 8) left = window.innerWidth - W - 8;
+                          if (top + H > window.innerHeight - 8) top = r.top - H - 6;
+                          setMemberMenu({ member, top, left });
+                        }}
+                        className="p-1.5 text-zinc-400 hover:text-zinc-700 hover:bg-zinc-100 rounded-md transition-colors shrink-0" title="Member options">
+                        <MoreVertical className="size-4" />
+                      </button>
                     )}
                   </div>
                   );
@@ -466,6 +455,26 @@ useEffect(() => {
           </button>
         )}
       </div>
+
+      {memberMenu && createPortal(
+        <div className="fixed inset-0 z-[1100]" onClick={() => setMemberMenu(null)}>
+          <div className="absolute bg-white rounded-md shadow-xl ring-1 ring-black/5 py-1 w-48 animate-in fade-in zoom-in-95 duration-150"
+            style={{ top: memberMenu.top, left: memberMenu.left }}
+            onClick={(e) => e.stopPropagation()}>
+            <button onClick={() => handleToggleAdmin(memberMenu.member)}
+              className="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-zinc-50 transition-colors text-left">
+              <ShieldCheck className="size-4 text-primary shrink-0" />
+              <span className="text-sm font-medium text-zinc-700">{(memberMenu.member.is_admin === 1 || memberMenu.member.is_admin === true) ? 'Dismiss as admin' : 'Make admin'}</span>
+            </button>
+            <button onClick={() => { const m = memberMenu.member; setMemberMenu(null); handleRemoveMember(m.id, m.name); }}
+              className="w-full flex items-center gap-2.5 px-3 py-2.5 hover:bg-red-50 transition-colors text-left">
+              <Trash2 className="size-4 text-red-500 shrink-0" />
+              <span className="text-sm font-medium text-red-600">Remove from group</span>
+            </button>
+          </div>
+        </div>,
+        document.body
+      )}
     </div>
   );
 };
