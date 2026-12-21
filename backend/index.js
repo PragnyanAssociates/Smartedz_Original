@@ -12149,6 +12149,50 @@ app.get('/api/groups/:groupId/history', async (req, res) => {
     }
 });
 
+// --- 10.1 Get all shared media / files in a group (Shared Files panel) ---
+//   Returns every non-deleted image / video / file message for the group,
+//   newest first, so the chat's Shared Files & Media drawer shows the full
+//   history (not just the 20 messages currently paged in). Same tenant +
+//   membership gate as history.
+app.get('/api/groups/:groupId/media', async (req, res) => {
+    const { groupId } = req.params;
+    const userId = req.auth.userId;
+    try {
+        const role = req.auth.role;
+        const isSystemAdmin = (role === 'Super Admin' || role === 'Developer');
+
+        const [grp] = await db.execute('SELECT institutionId FROM `groups` WHERE id = ?', [groupId]);
+        if (grp.length === 0) return res.status(404).json({ message: 'Group not found.' });
+        if (!sameTenant(req, grp[0].institutionId)) return res.status(403).json({ message: 'This group belongs to another institution.' });
+
+        if (!isSystemAdmin) {
+            const [memberCheck] = await db.execute(
+                'SELECT group_id FROM group_members WHERE group_id = ? AND user_id = ?',
+                [parseInt(groupId, 10), parseInt(userId, 10)]
+            );
+            if (memberCheck.length === 0) return res.status(403).json({ message: 'Access denied.' });
+        }
+
+        const [rows] = await db.execute(`
+            SELECT m.id, m.message_type, m.file_url, m.file_name, m.file_size, m.file_mime_type,
+                   DATE_FORMAT(m.timestamp, '%Y-%m-%dT%H:%i:%sZ') AS timestamp,
+                   m.user_id, u.name AS full_name
+              FROM group_chat_messages m
+              JOIN users u ON m.user_id = u.id
+             WHERE m.group_id = ?
+               AND m.is_deleted = 0
+               AND m.message_type IN ('image','video','file')
+               AND m.file_url IS NOT NULL
+             ORDER BY m.timestamp DESC
+        `, [parseInt(groupId, 10)]);
+
+        res.json(rows);
+    } catch (error) {
+        console.error('Error fetching group media:', error);
+        res.status(500).json({ message: 'Error fetching shared media.' });
+    }
+});
+
 // --- 11. Upload Chat Media (Base64) — SAVES + BROADCASTS ---
 //   This is the whole file path now. The old version only echoed the
 //   base64 back and left the client to push it through the socket, which

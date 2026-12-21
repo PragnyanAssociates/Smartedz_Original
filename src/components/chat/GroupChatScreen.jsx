@@ -10,7 +10,7 @@ import apiClient from "../../api/client";
 import { SERVER_URL } from "../../apiConfig";
 import { io } from "socket.io-client";
 import { 
-  Edit3, X, Send, Check, Smile, Paperclip, Reply, Trash2, AlertCircle, FileText, File, Archive, Image as ImageIcon, MoreVertical, Settings, Loader2, CheckCheck, Shield, Megaphone, Pin, RotateCcw, Clock3
+  Edit3, X, Send, Check, Smile, Paperclip, Reply, Trash2, AlertCircle, FileText, File, Archive, Image as ImageIcon, MoreVertical, Settings, Loader2, CheckCheck, Shield, Megaphone, Pin, RotateCcw, Clock3, Search, FolderOpen, ExternalLink, Download
 } from "lucide-react";
 import EmojiPicker from "emoji-picker-react";
 import { getProfileImageSource } from "../../utils/imageHelpers";
@@ -159,10 +159,19 @@ const GroupChatScreen = ({ providedGroup, onBack, isEmbedded = false, onOpenSett
   const [fullScreenImage, setFullScreenImage] = useState(null);
   const [listReady, setListReady] = useState(false); // hidden until positioned at the right message
 
+  // Header search + shared-files drawer (both derived from this chat's messages).
+  const [isSearchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isFilesOpen, setFilesOpen] = useState(false);
+  const [filesTab, setFilesTab] = useState('all');   // all | documents | media
+  const [sharedFiles, setSharedFiles] = useState([]);
+  const [filesLoading, setFilesLoading] = useState(false);
+
   const socketRef = useRef(null);
   const messagesEndRef = useRef(null);
   const messagesContainerRef = useRef(null);
   const initialLoadDone = useRef(false);
+  const loadedGroupIdRef = useRef(null);
   
   const prevScrollHeightRef = useRef(0);
   const isPaginationLoadRef = useRef(false);
@@ -183,24 +192,39 @@ const GroupChatScreen = ({ providedGroup, onBack, isEmbedded = false, onOpenSett
   // ---------------------------------
 
   useEffect(() => {
-    if (providedGroup) {
-      setGroup({
-        ...providedGroup,
-        is_read_only: providedGroup.is_read_only == 1, // normalize here too
-      });
-      setMessages([]);
-      setNewMessage("");
-      setReplyingTo(null);
-      setEditingMessage(null);
-      setPage(1);
-      setHasMore(true);
-      setListReady(false);
-      initialLoadDone.current = false;
-      // Switching groups abandons any transfer still in flight.
-      uploadControllersRef.current.forEach(c => { try { c.abort(); } catch (_) {} });
-      uploadControllersRef.current.clear();
-      pendingUploadsRef.current.clear();
-    }
+    if (!providedGroup) return;
+
+    // Always keep the group's own details fresh (name, photo, read-only),
+    // even when the parent re-hands us the same group after a list refresh.
+    setGroup(prev => ({
+      ...prev,
+      ...providedGroup,
+      is_read_only: providedGroup.is_read_only == 1, // normalize here too
+    }));
+
+    // Only wipe the conversation when we've actually switched to a DIFFERENT
+    // group. A background group-list refresh (which a send/delete triggers via
+    // 'updateGroupList') re-creates the SAME group as a new object with the
+    // same id — without this guard that reset cleared the open chat and left
+    // it stuck on "No messages yet". A real switch remounts via key={group.id}.
+    if (String(providedGroup.id) === String(loadedGroupIdRef.current)) return;
+    loadedGroupIdRef.current = providedGroup.id;
+
+    setMessages([]);
+    setNewMessage("");
+    setReplyingTo(null);
+    setEditingMessage(null);
+    setPage(1);
+    setHasMore(true);
+    setListReady(false);
+    setSearchOpen(false);
+    setSearchQuery('');
+    setFilesOpen(false);
+    initialLoadDone.current = false;
+    // Switching groups abandons any transfer still in flight.
+    uploadControllersRef.current.forEach(c => { try { c.abort(); } catch (_) {} });
+    uploadControllersRef.current.clear();
+    pendingUploadsRef.current.clear();
   }, [providedGroup]);
 
   // Abort everything still uploading when the screen goes away, and do a final
@@ -407,6 +431,34 @@ useEffect(() => {
     () => messages.filter(m => ['preparing', 'uploading', 'processing'].includes(m.status)).length,
     [messages]
   );
+
+  // --- Header search: filter this chat's messages by text / file name ----
+  const isSearching = isSearchOpen && searchQuery.trim().length > 0;
+  const renderList = useMemo(() => {
+    if (!isSearching) return processedData;
+    const q = searchQuery.trim().toLowerCase();
+    return messages
+      .filter(m => !m.is_deleted && ((m.message_text || '').toLowerCase().includes(q) || (m.file_name || '').toLowerCase().includes(q)))
+      .map(m => ({ ...m, type: 'message' }));
+  }, [isSearching, searchQuery, processedData, messages]);
+
+  // --- Shared Files & Media drawer --------------------------------------
+  const filesForTab = useMemo(() => sharedFiles.filter(fl =>
+    filesTab === 'all' ? true
+    : filesTab === 'documents' ? fl.message_type === 'file'
+    : ['image', 'video'].includes(fl.message_type)
+  ), [sharedFiles, filesTab]);
+
+  useEffect(() => {
+    if (!isFilesOpen || !group?.id || !user?.id) return;
+    let alive = true;
+    setFilesLoading(true);
+    apiClient.get(`/groups/${group.id}/media`, { params: { userId: user.id } })
+      .then(r => { if (alive) setSharedFiles(Array.isArray(r.data) ? r.data : (r.data?.media || [])); })
+      .catch(() => { if (alive) setSharedFiles([]); })
+      .finally(() => { if (alive) setFilesLoading(false); });
+    return () => { alive = false; };
+  }, [isFilesOpen, group?.id, user?.id]);
 
   // Position the view BEFORE the browser paints, so the chat opens straight at
   // the unread divider (if any) or the latest message - no visible top->bottom
@@ -938,7 +990,7 @@ useEffect(() => {
   };
 
   return (
-    <div className="flex flex-col h-full w-full bg-zinc-50">
+    <div className="flex flex-col h-full w-full bg-zinc-50 relative">
       
       {fullScreenImage && createPortal(
         <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/90 backdrop-blur-sm animate-in fade-in duration-200" onClick={() => setFullScreenImage(null)}>
@@ -970,8 +1022,17 @@ useEffect(() => {
           </div>
         </div>
         
-        {/* Three Dots & Dropdown Menu Container */}
-        <div className="relative">
+        {/* Search + Shared files + Settings menu */}
+        <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+          <button onClick={() => { setSearchOpen(o => !o); setFilesOpen(false); }} title="Search messages"
+            className={`p-2 rounded-full transition-colors ${isSearchOpen ? 'bg-primary/10 text-primary' : 'hover:bg-zinc-100 text-zinc-500'}`}>
+            <Search className="size-5" />
+          </button>
+          <button onClick={() => { setFilesOpen(true); setSearchOpen(false); }} title="Shared files & media"
+            className={`p-2 rounded-full transition-colors ${isFilesOpen ? 'bg-primary/10 text-primary' : 'hover:bg-zinc-100 text-zinc-500'}`}>
+            <FolderOpen className="size-5" />
+          </button>
+          <div className="relative">
           <button onClick={() => setGroupMenuVisible(!isGroupMenuVisible)} className="p-2 hover:bg-zinc-100 rounded-full transition-colors">
               <MoreVertical className="size-5 text-zinc-500" />
           </button>
@@ -994,8 +1055,23 @@ useEffect(() => {
                   </div>
               </>
           )}
+          </div>
         </div>
       </div>
+
+      {/* Inline message search bar */}
+      {isSearchOpen && (
+        <div className="bg-white border-b border-zinc-200 px-4 py-2 flex items-center gap-2 shrink-0 z-20">
+          <Search className="size-4 text-zinc-400 shrink-0" />
+          <input autoFocus value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search messages..."
+            className="flex-1 bg-transparent outline-none text-sm text-zinc-900 placeholder:text-zinc-400" />
+          <button onClick={() => { setSearchQuery(''); setSearchOpen(false); }}
+            className="p-1 text-zinc-400 hover:text-zinc-700 rounded-full hover:bg-zinc-100 transition-colors">
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
 
       {/* Message List */}
       <div ref={messagesContainerRef} onScroll={handleScroll} className="flex-1 overflow-y-auto custom-scrollbar relative bg-zinc-50/50 min-h-0">
@@ -1007,8 +1083,14 @@ useEffect(() => {
             <div className="flex items-center justify-center h-full"><Loader2 className="size-8 animate-spin text-primary" /></div>
         ) : (
             <div className={`flex flex-col py-4 relative z-10 ${listReady ? 'opacity-100' : 'opacity-0'}`}>
-                {processedData.length > 0 ? (
-                    processedData.map(renderMessageItem)
+                {renderList.length > 0 ? (
+                    renderList.map(renderMessageItem)
+                ) : isSearching ? (
+                    <div className="flex flex-col items-center justify-center h-full text-center p-8">
+                          <div className="size-24 bg-white ring-1 ring-black/5 rounded-full flex items-center justify-center mb-4 shadow-sm"><Search className="size-10 text-zinc-300" /></div>
+                          <h3 className="text-base font-semibold text-zinc-700">No messages found</h3>
+                          <p className="text-sm font-medium text-zinc-500 max-w-xs mt-2 leading-relaxed">No messages match "{searchQuery.trim()}".</p>
+                    </div>
                 ) : (
                     <div className="flex flex-col items-center justify-center h-full text-center p-8">
                           <div className="size-24 bg-white ring-1 ring-black/5 rounded-full flex items-center justify-center mb-4 shadow-sm"><Smile className="size-10 text-zinc-300" /></div>
@@ -1093,6 +1175,64 @@ useEffect(() => {
                   <span className="text-sm font-semibold text-zinc-600">Only Admins can send messages</span>
               </div>
           </div>
+      )}
+
+      {/* Shared Files & Media drawer */}
+      {isFilesOpen && (
+        <>
+          <div className="absolute inset-0 top-16 bg-black/10 z-30" onClick={() => setFilesOpen(false)} />
+          <div className="absolute top-16 bottom-0 right-0 w-full sm:w-96 max-w-full bg-white border-l border-zinc-200 shadow-xl z-40 flex flex-col animate-in slide-in-from-right-4 duration-200">
+            <div className="h-14 px-4 flex items-center justify-between border-b border-zinc-100 shrink-0">
+              <span className="font-semibold text-zinc-900 text-sm flex items-center gap-2"><FolderOpen className="size-4 text-primary" /> Shared Files &amp; Media</span>
+              <button onClick={() => setFilesOpen(false)} className="p-1.5 hover:bg-zinc-100 rounded-full text-zinc-500 transition-colors"><X className="size-4" /></button>
+            </div>
+            <div className="px-3 py-2 border-b border-zinc-100 flex items-center gap-1.5 shrink-0">
+              {[['all', 'All'], ['documents', 'Documents'], ['media', 'Media']].map(([k, label]) => (
+                <button key={k} onClick={() => setFilesTab(k)}
+                  className={`px-3 py-1 rounded-full text-[11px] font-semibold transition-colors ${filesTab === k ? 'bg-primary text-white' : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200'}`}>
+                  {label}
+                </button>
+              ))}
+              <span className="ml-auto text-[11px] font-medium text-zinc-400">{filesForTab.length} item{filesForTab.length === 1 ? '' : 's'}</span>
+            </div>
+            <div className="flex-1 overflow-y-auto custom-scrollbar p-2 space-y-1.5">
+              {filesLoading ? (
+                <div className="flex justify-center py-10"><Loader2 className="size-6 animate-spin text-primary" /></div>
+              ) : filesForTab.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-16 text-center text-zinc-400">
+                  <FolderOpen className="size-10 mb-2 opacity-40" />
+                  <span className="text-sm font-medium">No files shared yet.</span>
+                </div>
+              ) : filesForTab.map(fl => {
+                const isImg = fl.message_type === 'image';
+                const isVid = fl.message_type === 'video';
+                const isBase64 = fl.file_url && String(fl.file_url).startsWith('data:');
+                const src = fl.file_url ? (isBase64 ? fl.file_url : SERVER_URL + fl.file_url) : null;
+                const label = fl.file_name || (isImg ? 'Photo' : isVid ? 'Video' : 'File');
+                const when = fl.timestamp ? new Date(fl.timestamp).toLocaleDateString([], { month: 'short', day: '2-digit' }) : '';
+                const iconInfo = getFileIcon(fl.file_name);
+                const IconC = iconInfo.icon;
+                return (
+                  <div key={fl.id} className="flex items-center gap-3 p-2 rounded-md hover:bg-zinc-50 transition-colors ring-1 ring-black/5 bg-white">
+                    <div className="size-10 rounded-md bg-zinc-100 overflow-hidden shrink-0 flex items-center justify-center">
+                      {isImg && src ? <img src={src} alt="" className="w-full h-full object-cover" />
+                        : isVid ? <ImageIcon className="size-5 text-zinc-400" />
+                        : <IconC className={`size-5 ${iconInfo.color}`} />}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-xs font-semibold text-zinc-800 truncate">{label}</div>
+                      <div className="text-[10px] text-zinc-400 truncate">{fl.full_name || ''}{when ? ` \u00b7 ${when}` : ''}</div>
+                    </div>
+                    <button onClick={() => downloadAndOpenFile(fl.file_url, label, 'view')} title="Open"
+                      className="p-1.5 text-zinc-400 hover:text-primary hover:bg-primary/10 rounded-md transition-colors shrink-0"><ExternalLink className="size-4" /></button>
+                    <button onClick={() => downloadAndOpenFile(fl.file_url, label, 'download')} title="Download"
+                      className="p-1.5 text-zinc-400 hover:text-primary hover:bg-primary/10 rounded-md transition-colors shrink-0"><Download className="size-4" /></button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </>
       )}
     </div>
   );

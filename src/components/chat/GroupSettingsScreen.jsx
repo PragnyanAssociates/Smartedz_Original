@@ -274,7 +274,7 @@ useEffect(() => {
   const imageSourceForDisplay = getProfileImageSource(group.group_dp_url);
 
   return (
-    <div className={`flex flex-col bg-white max-w-2xl mx-auto w-full border-x border-zinc-200 shadow-sm animate-in slide-in-from-right-8 duration-300 ${isEmbedded ? 'h-full' : 'min-h-[calc(100vh-64px)]'}`}>
+    <div className={`flex flex-col bg-white w-full shadow-sm animate-in slide-in-from-right-8 duration-300 ${isEmbedded ? 'h-full' : 'max-w-2xl mx-auto border-x border-zinc-200 min-h-[calc(100vh-64px)]'}`}>
       
       {isViewerVisible && createPortal(
         <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/90 backdrop-blur-sm animate-in fade-in duration-200" onClick={() => setViewerVisible(false)}>

@@ -258,7 +258,7 @@ const CreateGroupScreen = ({ onBack, onGroupCreated, isEmbedded = false }) => {
     }
 
     return (
-        <div className="flex flex-col h-full bg-white max-w-2xl mx-auto w-full border-x border-zinc-200 shadow-sm animate-in slide-in-from-right-8 duration-300">
+        <div className={`flex flex-col h-full bg-white w-full shadow-sm animate-in slide-in-from-right-8 duration-300 ${isEmbedded ? '' : 'max-w-2xl mx-auto border-x border-zinc-200'}`}>
             <div className="flex items-center px-4 py-3 border-b border-zinc-200 bg-zinc-50 shrink-0">
                 <button onClick={onBack} className="p-2 mr-2 hover:bg-zinc-200 rounded-full text-zinc-500 hover:text-zinc-900 transition-colors">
                     <MdArrowBack className="size-5" />
