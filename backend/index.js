@@ -11517,6 +11517,38 @@ async function fetchChatMessage(conn, messageId) {
     return rows[0] || null;
 }
 
+// Attach each TEACHER sender's subject list to chat rows, so the chat can show
+// "Name · Teacher · Maths, Science". Best-effort: wrapped in try/catch so an
+// unexpected schema never breaks message loading — teachers just show no
+// subject in that case. `exec` is a db or pooled-connection (both have .execute).
+async function attachSenderSubjects(exec, rows) {
+    try {
+        const list = Array.isArray(rows) ? rows : (rows ? [rows] : []);
+        const teacherIds = [...new Set(
+            list
+                .filter(r => r && (r.role || '').toLowerCase().includes('teacher') && r.user_id)
+                .map(r => parseInt(r.user_id, 10))
+        )].filter(Boolean);
+        if (teacherIds.length === 0) return;
+
+        const placeholders = teacherIds.map(() => '?').join(',');
+        const [subRows] = await exec.execute(`
+            SELECT ts.teacher_id AS tid,
+                   GROUP_CONCAT(DISTINCT s.name ORDER BY s.name SEPARATOR ', ') AS subjects
+              FROM teacher_subjects ts
+              JOIN subjects s ON s.id = ts.subject_id
+             WHERE ts.teacher_id IN (${placeholders})
+             GROUP BY ts.teacher_id
+        `, teacherIds);
+
+        const map = {};
+        subRows.forEach(r => { map[String(r.tid)] = r.subjects; });
+        list.forEach(r => { if (r) r.subjects = map[String(r.user_id)] || null; });
+    } catch (e) {
+        console.warn('[group chat] subject enrichment skipped:', e.message);
+    }
+}
+
 // Tenant + read-only + membership gate, shared by the socket and the
 // media route so both enforce exactly the same rules.
 async function canPostToGroup(conn, userId, groupId) {
@@ -12143,6 +12175,8 @@ app.get('/api/groups/:groupId/history', async (req, res) => {
             [groupId, userId]
         );
 
+        await attachSenderSubjects(db, messages);
+
         res.json({
             messages,
             lastSeen: lastSeen.length > 0 ? lastSeen[0].last_seen_timestamp : null
@@ -12250,6 +12284,7 @@ app.post('/api/groups/media', async (req, res) => {
              fileMimeType || null, replyToMessageId || null]
         );
         const saved = await fetchChatMessage(conn, result.insertId);
+        await attachSenderSubjects(conn, saved);
         await conn.commit();
 
         const payload = { ...saved, clientMessageId: clientMessageId || null };
@@ -12345,6 +12380,7 @@ io.on('connection', (socket) => {
             );
 
             const saved = await fetchChatMessage(conn, result.insertId);
+            await attachSenderSubjects(conn, saved);
 
             await conn.commit();
 
@@ -12446,6 +12482,7 @@ io.on('connection', (socket) => {
             );
 
             const edited = await fetchChatMessage(conn, messageId);
+            await attachSenderSubjects(conn, edited);
             io.to(roomName).emit('messageEdited', edited);
 
             const [lastMsg] = await conn.execute(
