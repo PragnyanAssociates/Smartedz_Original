@@ -25333,8 +25333,25 @@ const IST = '+05:30';               // group days in IST regardless of server TZ
             created_at DATETIME NOT NULL,
             KEY idx_act (institutionId, user_id, created_at)
         )`);
+        // Indexes that make the day / range filters fast (they filter on a
+        // raw UTC timestamp range now, not a function-wrapped column).
+        // ALTER ... ADD INDEX has no IF NOT EXISTS, so ignore "duplicate".
+        const addIdx = async (sql) => { try { await db.execute(sql); } catch (_) {} };
+        await addIdx(`ALTER TABLE user_sessions ADD INDEX idx_sess_day (institutionId, started_at)`);
+        await addIdx(`ALTER TABLE user_activity_log ADD INDEX idx_act_day (institutionId, created_at)`);
     } catch (e) { console.warn('[activity init]', e.message); }
 })();
+
+// An IST day range (YYYY-MM-DD .. YYYY-MM-DD) -> a UTC [start, endExclusive)
+// pair as 'YYYY-MM-DD HH:MM:SS' strings. Filtering on the raw stored column
+// (which is UTC) with this range lets MySQL use the timestamp index instead
+// of scanning every row through CONVERT_TZ().
+function istDayToUtcBounds(fromDay, toDay) {
+    const start = new Date(`${fromDay}T00:00:00.000+05:30`);
+    const endExclusive = new Date(new Date(`${toDay}T00:00:00.000+05:30`).getTime() + 86400000);
+    const f = (d) => d.toISOString().slice(0, 19).replace('T', ' ');
+    return [f(start), f(endExclusive)];
+}
 
 // Fire-and-forget activity writer. Never throws into the caller.
 function logActivity({ institutionId, user_id, session_id, verb, module, method, path }) {
@@ -25391,6 +25408,7 @@ function activityLogger(req, res, next) {
         if (/\/presence\/(ping|logout)\b/.test(p)) return next();   // handled elsewhere
         if (/\/login\b/.test(p)) return next();                     // logged at login
         if (/\/admin\/activity\b/.test(p)) return next();           // the log's own reads
+        if (/\/fcm\b|\/(push|device)-?token\b/.test(p)) return next(); // push-token plumbing, not a user action
         res.on('finish', () => {
             try {
                 if (res.statusCode >= 400) return;                  // only successful actions
@@ -25464,6 +25482,7 @@ app.get('/api/admin/activity/summary/:instId', async (req, res) => {
     const instId = activityGuard(req, res); if (!instId) return;
     const { from, to } = req.query;
     try {
+        const [uStart, uEnd] = istDayToUtcBounds(from, to);
         const sc = activityScope(req.query, 's.user_id');
         const [rows] = await db.execute(
             `SELECT u.id AS user_id, u.name, u.role, u.profile_pic,
@@ -25475,11 +25494,11 @@ app.get('/api/admin/activity/summary/:instId', async (req, res) => {
                FROM user_sessions s
                JOIN users u ON u.id = s.user_id
               WHERE s.institutionId = ?
-                AND DATE(CONVERT_TZ(s.started_at, '+00:00', '${IST}')) BETWEEN ? AND ?
+                AND s.started_at >= ? AND s.started_at < ?
                 ${sc.clause}
               GROUP BY u.id, u.name, u.role, u.profile_pic
               ORDER BY active_seconds DESC, u.name ASC`,
-            [instId, from, to, ...sc.params]
+            [instId, uStart, uEnd, ...sc.params]
         );
         // Actions (create / edit / delete) per user in the range. The
         // sign-in / sign-out markers are not counted as actions.
@@ -25488,11 +25507,11 @@ app.get('/api/admin/activity/summary/:instId', async (req, res) => {
             `SELECT a.user_id AS uid, COUNT(*) AS actions
                FROM user_activity_log a JOIN users u ON u.id = a.user_id
               WHERE a.institutionId = ?
-                AND DATE(CONVERT_TZ(a.created_at, '+00:00', '${IST}')) BETWEEN ? AND ?
+                AND a.created_at >= ? AND a.created_at < ?
                 AND a.verb NOT IN ('Signed in', 'Signed out')
                 ${scA.clause}
               GROUP BY a.user_id`,
-            [instId, from, to, ...scA.params]
+            [instId, uStart, uEnd, ...scA.params]
         );
         const actById = {};
         actRows.forEach(r => { actById[r.uid] = Number(r.actions); });
@@ -25517,6 +25536,7 @@ app.get('/api/admin/activity/days/:instId', async (req, res) => {
     const instId = activityGuard(req, res); if (!instId) return;
     const { from, to } = req.query;
     try {
+        const [uStart, uEnd] = istDayToUtcBounds(from, to);
         const scS = activityScope(req.query, 's.user_id');
         const [sdays] = await db.execute(
             `SELECT DATE(CONVERT_TZ(s.started_at, '+00:00', '${IST}')) AS d,
@@ -25524,20 +25544,20 @@ app.get('/api/admin/activity/days/:instId', async (req, res) => {
                     COALESCE(SUM(TIMESTAMPDIFF(SECOND, s.started_at, COALESCE(s.ended_at, s.last_seen))), 0) AS secs
                FROM user_sessions s JOIN users u ON u.id = s.user_id
               WHERE s.institutionId = ?
-                AND DATE(CONVERT_TZ(s.started_at, '+00:00', '${IST}')) BETWEEN ? AND ?
+                AND s.started_at >= ? AND s.started_at < ?
                 ${scS.clause}
               GROUP BY d`,
-            [instId, from, to, ...scS.params]
+            [instId, uStart, uEnd, ...scS.params]
         );
         const scA = activityScope(req.query, 'a.user_id');
         const [adays] = await db.execute(
             `SELECT DATE(CONVERT_TZ(a.created_at, '+00:00', '${IST}')) AS d, COUNT(*) AS acts
                FROM user_activity_log a JOIN users u ON u.id = a.user_id
               WHERE a.institutionId = ?
-                AND DATE(CONVERT_TZ(a.created_at, '+00:00', '${IST}')) BETWEEN ? AND ?
+                AND a.created_at >= ? AND a.created_at < ?
                 ${scA.clause}
               GROUP BY d`,
-            [instId, from, to, ...scA.params]
+            [instId, uStart, uEnd, ...scA.params]
         );
         const map = {};
         const key = (d) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
@@ -25557,11 +25577,10 @@ app.get('/api/admin/activity/day/:instId', async (req, res) => {
     const { date, from, to } = req.query;
     const useRange = !!(from && to);
     try {
+        const fromDay = useRange ? from : date;
+        const toDay = useRange ? to : date;
+        const [uStart, uEnd] = istDayToUtcBounds(fromDay, toDay);
         const scS = activityScope(req.query, 's.user_id');
-        const sWhere = useRange
-            ? `DATE(CONVERT_TZ(s.started_at, '+00:00', '${IST}')) BETWEEN ? AND ?`
-            : `DATE(CONVERT_TZ(s.started_at, '+00:00', '${IST}')) = ?`;
-        const sDateParams = useRange ? [from, to] : [date];
         const [sessions] = await db.execute(
             `SELECT s.id, s.user_id, u.name AS user_name, u.role, u.profile_pic,
                     s.started_at, s.ended_at, s.last_seen, s.end_reason, s.user_agent,
@@ -25569,25 +25588,21 @@ app.get('/api/admin/activity/day/:instId', async (req, res) => {
                     (s.ended_at IS NULL AND s.last_seen > (NOW() - INTERVAL ${ACT_ONLINE_SECONDS} SECOND)) AS online
                FROM user_sessions s JOIN users u ON u.id = s.user_id
               WHERE s.institutionId = ?
-                AND ${sWhere}
+                AND s.started_at >= ? AND s.started_at < ?
                 ${scS.clause}
               ORDER BY s.started_at ASC`,
-            [instId, ...sDateParams, ...scS.params]
+            [instId, uStart, uEnd, ...scS.params]
         );
         const scA = activityScope(req.query, 'a.user_id');
-        const aWhere = useRange
-            ? `DATE(CONVERT_TZ(a.created_at, '+00:00', '${IST}')) BETWEEN ? AND ?`
-            : `DATE(CONVERT_TZ(a.created_at, '+00:00', '${IST}')) = ?`;
-        const aDateParams = useRange ? [from, to] : [date];
         const [activities] = await db.execute(
             `SELECT a.id, a.user_id, a.session_id, u.name AS user_name, u.role,
                     a.verb, a.module, a.method, a.path, a.created_at
                FROM user_activity_log a JOIN users u ON u.id = a.user_id
               WHERE a.institutionId = ?
-                AND ${aWhere}
+                AND a.created_at >= ? AND a.created_at < ?
                 ${scA.clause}
               ORDER BY a.created_at ASC`,
-            [instId, ...aDateParams, ...scA.params]
+            [instId, uStart, uEnd, ...scA.params]
         );
         res.json({
             sessions: sessions.map(s => ({ ...s, online: Number(s.online) === 1, active_seconds: Number(s.active_seconds || 0) })),

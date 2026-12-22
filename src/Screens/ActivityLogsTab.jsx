@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { API_BASE_URL } from '../apiConfig';
+import { MODULES } from './Modules';
 import {
   Users as UsersIcon, Clock, LogIn, LogOut, Calendar as CalIcon,
   ChevronLeft, ChevronRight, ChevronDown, User, Loader2, Circle, Wifi, WifiOff,
@@ -50,10 +51,21 @@ const fmtDur = (secs) => {
 const deviceOf = (ua) => {
   const s = (ua || '').toLowerCase();
   if (!s) return 'Unknown device';
+  // Native mobile apps (React Native / mobile HTTP clients) rarely say
+  // "android"/"iphone" in the UA — they look like okhttp / CFNetwork.
+  if (/okhttp|smartedz.*android|dalvik/.test(s)) return 'Android app';
+  if (/cfnetwork|darwin/.test(s)) return 'iOS app';
+  // Tablets (an Android UA WITHOUT "mobile" is a tablet).
+  if (/ipad/.test(s)) return 'iPad';
+  if (/tablet|silk|kindle|playbook/.test(s)) return 'Tablet';
+  if (/android(?!.*mobile)/.test(s)) return 'Android tablet';
+  // Phones.
   if (/android/.test(s)) return 'Android';
-  if (/iphone|ipad|ios/.test(s)) return 'iPhone / iPad';
-  if (/windows/.test(s)) return 'Windows';
+  if (/iphone|ipod/.test(s)) return 'iPhone';
+  // Desktops.
+  if (/windows nt|windows/.test(s)) return 'Windows';
   if (/mac os|macintosh/.test(s)) return 'Mac';
+  if (/cros/.test(s)) return 'ChromeOS';
   if (/linux/.test(s)) return 'Linux';
   return 'Browser';
 };
@@ -66,37 +78,75 @@ const verbColor = (verb) => {
   return 'bg-zinc-100 text-zinc-600 ring-zinc-300';
 };
 
-// Module names from a request path — mirrors the backend. Computing on
-// the client means even rows logged before the backend label fix show
-// the right module (and the record id), straight from the path.
-const MODULE_LABELS = {
-  'homework': 'Homework', 'exams': 'Online Exams', 'exam-schedules': 'Exam Schedules',
-  'study-materials': 'Study Materials', 'labs': 'Digital Labs', 'online-classes': 'Online Classes',
-  'ptm': 'PTM', 'meals': 'Food', 'gallery': 'Gallery', 'transport': 'Transport',
-  'users': 'Users', 'subjects': 'Subjects', 'classes': 'Classes', 'roles': 'Roles',
-  'permissions': 'Permissions', 'attendance': 'Attendance', 'timetable': 'Timetable',
-  'fee': 'Fees', 'fees': 'Fees', 'expenses': 'Daily Expenses', 'inventory': 'Inventory',
-  'assets': 'Inventory & Assets', 'library': 'Library', 'admissions': 'Admissions',
-  'syllabus': 'Syllabus', 'groups': 'Group Chat', 'notifications': 'Notifications',
-  'support': 'Support', 'reports': 'Reports', 'performance': 'Performance',
-  'academic-years': 'Academics', 'promotion': 'Promotion', 'alumni': 'Alumni',
-  'attempts': 'Online Exams', 'smarty': 'Smarty', 'profile': 'Profile',
-  'login': 'Auth', 'presence': 'Auth'
+// Module display names come from the Modules registry (the same list the
+// sidebar + permissions use) and, when the Super Admin has set one in Menu
+// Settings, the ALIAS wins. A request path segment maps to a registry
+// module_name here; that name resolves to alias -> registry label.
+const MOD_BY_NAME = {};
+MODULES.forEach(m => { MOD_BY_NAME[m.module_name] = m; });
+
+const SEG_TO_MODULE = {
+  homework: 'Homework',
+  exams: 'Exams', 'exam-schedules': 'Exams', attempts: 'Exams',
+  'study-materials': 'StudyMaterials',
+  labs: 'DigitalLabs',
+  'online-classes': 'OnlineClasses',
+  ptm: 'PTM',
+  meals: 'Meals',
+  gallery: 'Gallery',
+  transport: 'Transport',
+  // Everything under the Manage Logins screen.
+  users: 'Manage Logins', roles: 'Manage Logins', permissions: 'Manage Logins',
+  classes: 'Manage Logins', subjects: 'Manage Logins', 'academic-years': 'Manage Logins',
+  promotion: 'Manage Logins', 'module-order': 'Manage Logins',
+  attendance: 'Attendance',
+  timetable: 'Timetable',
+  fee: 'FeeManagement', fees: 'FeeManagement',
+  expenses: 'DailyExpenses',
+  inventory: 'InventoryAssets', assets: 'InventoryAssets',
+  library: 'Library',
+  admissions: 'Admissions',
+  syllabus: 'Syllabus',
+  groups: 'GroupChat',
+  notifications: 'Notifications',
+  support: 'Support',
+  reports: 'Reports',
+  performance: 'Performance',
+  alumni: 'Alumni',
+  smarty: 'SmartyAdmin'
 };
-// -> { verb, module, target }  e.g. { 'Updated', 'Users', '#50' }
-function activityLabel(a) {
+// Background plumbing — not a real user action, so it's hidden from the feed.
+const HIDDEN_SEGS = new Set(['fcm', 'token', 'push']);
+// Fallback labels for segments not tied to a sidebar module.
+const FALLBACK_LABELS = { login: 'Auth', presence: 'Auth', profile: 'Profile' };
+
+const segOf = (path) => {
+  const rest = String(path || '')
+    .replace(/^\/?api\//, '').replace(/^\/?admin\//, '').replace(/^\/+/, '');
+  return (rest.split('?')[0].split('/').filter(Boolean)[0] || '').toLowerCase();
+};
+const isHiddenActivity = (a) => HIDDEN_SEGS.has(segOf(a.path));
+
+// -> { verb, module, target } or null (hidden). aliasMap: module_name -> alias.
+function activityLabel(a, aliasMap) {
   const method = a.method || '';
   const verb = a.verb || (method === 'POST' ? 'Created'
     : (method === 'PUT' || method === 'PATCH') ? 'Updated'
     : method === 'DELETE' ? 'Deleted' : (method || 'Action'));
   const rest = String(a.path || '')
-    .replace(/^\/?api\//, '')
-    .replace(/^\/?admin\//, '')
-    .replace(/^\/+/, '');
+    .replace(/^\/?api\//, '').replace(/^\/?admin\//, '').replace(/^\/+/, '');
   const segs = rest.split('?')[0].split('/').filter(Boolean);
   const seg = (segs[0] || '').toLowerCase();
-  const module = MODULE_LABELS[seg] || a.module ||
-    (seg ? seg.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : 'App');
+  if (HIDDEN_SEGS.has(seg)) return null;
+  const modName = SEG_TO_MODULE[seg];
+  let module;
+  if (modName) {
+    module = (aliasMap && aliasMap[modName]) ||
+      (MOD_BY_NAME[modName] && MOD_BY_NAME[modName].label) || modName;
+  } else {
+    module = FALLBACK_LABELS[seg] || a.module ||
+      (seg ? seg.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : 'App');
+  }
   const idSeg = segs.slice(1).find(s => /^\d+$/.test(s));
   return { verb, module, target: idSeg ? `#${idSeg}` : '' };
 }
@@ -128,8 +178,12 @@ function userMatches(u, opt) {
   const q = (opt.search || '').trim().toLowerCase();
   if (q) {
     const name = (u.name || '').toLowerCase();
-    const roll = String((fu && fu.roll_no) || '').toLowerCase();
-    if (!name.includes(q) && !(opt.isStudentRole && roll.includes(q))) return false;
+    // Roll search: match the stored roll with or without leading zeros, so
+    // "2", "02" and "002" all find Roll 02. Works whatever role is selected.
+    const rollRaw = (fu && fu.roll_no != null) ? String(fu.roll_no).toLowerCase() : '';
+    const qn = q.replace(/^0+/, ''), rn = rollRaw.replace(/^0+/, '');
+    const rollHit = rollRaw !== '' && (rollRaw.includes(q) || (qn !== '' && rn.includes(qn)));
+    if (!name.includes(q) && !rollHit) return false;
   }
   if (opt.isStudentRole && (opt.classFilter || opt.sectionFilter)) {
     const c = fu ? opt.maps.classesById[fu.class_id] : null;
@@ -147,6 +201,11 @@ function buildMaps(data) {
 
 const EMPTY_TOTALS = { logins: 0, active_seconds: 0, actions: 0, users: 0, online_now: 0 };
 const REFRESH_MS = 15000;   // silent auto-refresh interval
+
+// Natural, number-aware compare (so "Class 2" sorts before "Class 10"),
+// matching the Class tab.
+const natCmp = (a, b) =>
+  String(a == null ? '' : a).localeCompare(String(b == null ? '' : b), undefined, { numeric: true, sensitivity: 'base' });
 
 // ---- shared bits ----------------------------------------------------
 function Avatar({ pic, size = 'size-9', onClick }) {
@@ -236,12 +295,14 @@ function PeriodControls({ period, setPeriod, selectedDate, setSelectedDate,
 }
 
 // A session row + its actions (newest first).
-function SessionRow({ s, acts, openForced, open, onToggle }) {
+function SessionRow({ s, acts, openForced, open, onToggle, resolve }) {
   const show = openForced || open;
   return (
     <div>
       <button onClick={onToggle}
-        className="w-full text-left px-4 py-3 flex items-center gap-3 hover:bg-zinc-50/60 transition-colors">
+        className={`w-full text-left px-4 py-3 flex items-center gap-3 transition-colors ${
+          s.online ? 'bg-emerald-50/60 hover:bg-emerald-50' : 'hover:bg-zinc-50/60'
+        }`}>
         <div className="min-w-0 flex-1 text-[12px] text-zinc-600 flex flex-wrap items-center gap-x-3 gap-y-1">
           <span className="inline-flex items-center gap-1 font-medium text-zinc-800"><LogIn className="size-3.5 text-emerald-500" /> {fmtTime(s.started_at)}</span>
           <span className="inline-flex items-center gap-1"><LogOut className="size-3.5 text-red-400" /> {s.ended_at ? fmtTime(s.ended_at) : (s.online ? 'active now' : fmtTime(s.last_seen))}</span>
@@ -261,7 +322,9 @@ function SessionRow({ s, acts, openForced, open, onToggle }) {
           ) : (
             <div className="divide-y divide-zinc-100">
               {acts.map(a => {
-                const { verb, module, target } = activityLabel(a);
+                const r = resolve ? resolve(a) : activityLabel(a);
+                if (!r) return null;
+                const { verb, module, target } = r;
                 return (
                   <div key={a.id} className="px-4 py-2 flex items-center gap-3">
                     <span className="text-[11px] text-zinc-400 tabular-nums w-16 shrink-0">{fmtTime(a.created_at)}</span>
@@ -280,7 +343,7 @@ function SessionRow({ s, acts, openForced, open, onToggle }) {
   );
 }
 
-function DayCard({ group, sessionActs, openForced, openSess, setOpenSess }) {
+function DayCard({ group, sessionActs, openForced, openSess, setOpenSess, resolve }) {
   const sessions = [...group.sessions].sort((a, b) => (msOf(b.started_at) || 0) - (msOf(a.started_at) || 0));
   return (
     <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-hidden">
@@ -293,7 +356,7 @@ function DayCard({ group, sessionActs, openForced, openSess, setOpenSess }) {
       <div className="divide-y divide-zinc-100">
         {sessions.map(s => (
           <SessionRow key={s.id} s={s} acts={sessionActs[s.id] || []}
-            openForced={openForced} open={openSess === s.id}
+            openForced={openForced} open={openSess === s.id} resolve={resolve}
             onToggle={() => setOpenSess(openSess === s.id ? null : s.id)} />
         ))}
       </div>
@@ -361,6 +424,22 @@ export default function ActivityLogsTab({ data, user }) {
     return () => clearInterval(id);
   }, []);
 
+  // Module aliases set in Menu Settings — used to name actions in the feed.
+  const [aliasMap, setAliasMap] = useState({});
+  useEffect(() => {
+    if (!instId) return; let alive = true;
+    fetch(`${API_BASE_URL}/admin/module-order/${instId}`)
+      .then(r => r.ok ? r.json() : [])
+      .then(rows => {
+        if (!alive) return;
+        const m = {};
+        (Array.isArray(rows) ? rows : []).forEach(r => { if (r.alias) m[r.module_name] = r.alias; });
+        setAliasMap(m);
+      })
+      .catch(() => {});
+    return () => { alive = false; };
+  }, [instId]);
+
   useEffect(() => {
     if (!instId || !range.from || !range.to || person) return;
     // Spinner only on a real change (period / role); the 15s auto-refresh
@@ -415,27 +494,49 @@ export default function ActivityLogsTab({ data, user }) {
 
   const offlineCount = offlineList.length;
 
-  // Class / section options (students only) and the filtered lists.
-  const classNames = useMemo(() => {
-    const set = new Set();
-    (data.classes || []).forEach(c => { if (c.className) set.add(String(c.className)); });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-  }, [data.classes]);
+  // Classes come from the Class tab data, ordered by the school's saved
+  // Ascending / Descending direction (same source as the Class tab), so the
+  // dropdown and the student list both follow that order.
+  const classOrder = useMemo(() => {
+    const dir = (data && data.institution && data.institution.class_sort_dir === 'desc') ? 'desc' : 'asc';
+    const names = Array.from(new Set((data.classes || []).map(c => String(c.className)).filter(Boolean))).sort(natCmp);
+    if (dir === 'desc') names.reverse();
+    const idx = {}; names.forEach((n, i) => { idx[n] = i; });
+    return { names, idx, dir };
+  }, [data.classes, data && data.institution && data.institution.class_sort_dir]);
+  const classNames = classOrder.names;
   const sectionOptions = useMemo(() => {
     if (!classFilter) return [];
     const set = new Set();
     (data.classes || []).forEach(c => { if (String(c.className) === classFilter && c.section) set.add(String(c.section)); });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    return Array.from(set).sort(natCmp);
   }, [data.classes, classFilter]);
 
+  // Students read best in class order (class dir -> section -> roll). Other
+  // roles keep the activity-based order.
+  const studentKey = (u) => {
+    const fu = maps.usersById[String(u.user_id != null ? u.user_id : u.id)];
+    const c = fu ? maps.classesById[fu.class_id] : null;
+    const ci = (c && classOrder.idx[String(c.className)] != null) ? classOrder.idx[String(c.className)] : 9999;
+    const rollN = fu ? parseInt(fu.roll_no, 10) : NaN;
+    return { ci, sec: c ? String(c.section || '') : '', rn: isNaN(rollN) ? Number.MAX_SAFE_INTEGER : rollN };
+  };
+  const sortStudents = (arr) => {
+    if (!isStudentRole) return arr;
+    return [...arr].sort((a, b) => {
+      const ka = studentKey(a), kb = studentKey(b);
+      return ka.ci - kb.ci || natCmp(ka.sec, kb.sec) || ka.rn - kb.rn;
+    });
+  };
+
   const fopt = { search: userSearch, isStudentRole, classFilter, sectionFilter, maps };
-  const onlineShown = useMemo(() => onlineList.filter(u => userMatches(u, fopt)),
-    [onlineList, userSearch, isStudentRole, classFilter, sectionFilter, maps]);
-  const offlineShown = useMemo(() => offlineList.filter(u => userMatches(u, fopt)),
-    [offlineList, userSearch, isStudentRole, classFilter, sectionFilter, maps]);
+  const onlineShown = useMemo(() => sortStudents(onlineList.filter(u => userMatches(u, fopt))),
+    [onlineList, userSearch, isStudentRole, classFilter, sectionFilter, maps, classOrder]);
+  const offlineShown = useMemo(() => sortStudents(offlineList.filter(u => userMatches(u, fopt))),
+    [offlineList, userSearch, isStudentRole, classFilter, sectionFilter, maps, classOrder]);
 
   if (person) {
-    return <PersonActivity instId={instId} person={person} data={data} onBack={() => setPerson(null)} />;
+    return <PersonActivity instId={instId} person={person} data={data} aliasMap={aliasMap} onBack={() => setPerson(null)} />;
   }
 
   const openPerson = (u) => setPerson({ id: u.user_id ?? u.id, name: u.name, role: u.role, profile_pic: u.profile_pic });
@@ -486,19 +587,19 @@ export default function ActivityLogsTab({ data, user }) {
       </div>
 
       <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-hidden">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2 px-2 pt-2 border-b border-zinc-100">
-          <div className="flex items-center gap-1">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3 px-3 py-3 border-b border-zinc-100">
+          <div className="inline-flex bg-zinc-100/80 p-1 rounded-md self-start">
             {listTabs.map(lt => (
               <button key={lt.key} onClick={() => setListTab(lt.key)}
-                className={`px-3 py-2 text-xs font-semibold rounded-t-md whitespace-nowrap transition-colors ${
-                  listTab === lt.key ? 'text-primary border-b-2 border-primary -mb-px' : 'text-zinc-500 hover:text-zinc-700'
+                className={`px-3 py-1.5 rounded text-xs font-semibold whitespace-nowrap transition-colors ${
+                  listTab === lt.key ? 'bg-white text-primary shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
                 }`}>
                 {lt.label} <span className="text-[10px] text-zinc-400 tabular-nums">({lt.count})</span>
               </button>
             ))}
           </div>
 
-          <div className="sm:ml-auto flex items-center gap-2 flex-wrap pb-2 sm:pb-0">
+          <div className="sm:ml-auto flex items-center gap-2 flex-wrap">
             {isStudentRole && classNames.length > 0 && (
               <>
                 <div className="relative">
@@ -602,7 +703,8 @@ export default function ActivityLogsTab({ data, user }) {
 // =====================================================================
 //  PersonActivity — one person, drill-in
 // =====================================================================
-function PersonActivity({ instId, person, data, onBack }) {
+function PersonActivity({ instId, person, data, aliasMap, onBack }) {
+  const resolve = (a) => activityLabel(a, aliasMap);
   const today = istToday();
   const [period, setPeriod] = useState('daily');
   const [selectedDate, setSelectedDate] = useState(today);
@@ -691,6 +793,7 @@ function PersonActivity({ instId, person, data, onBack }) {
     data2.sessions.forEach(s => { const d = istDayOf(s.started_at); if (d) (byDay[d] = byDay[d] || []).push(s); });
     const out = {};
     data2.activities.forEach(a => {
+      if (isHiddenActivity(a)) return;   // drop push-token / plumbing rows
       const d = istDayOf(a.created_at); if (!d) return;
       const sessions = byDay[d] || [];
       let target = sessions.find(s => String(s.id) === String(a.session_id));
@@ -772,7 +875,7 @@ function PersonActivity({ instId, person, data, onBack }) {
     ) : (
       <div className="space-y-3">
         {dayGroups.map(g => (
-          <DayCard key={g.date} group={g} sessionActs={sessionActs}
+          <DayCard key={g.date} group={g} sessionActs={sessionActs} resolve={resolve}
             openForced={period === 'daily'} openSess={openSess} setOpenSess={setOpenSess} />
         ))}
       </div>
