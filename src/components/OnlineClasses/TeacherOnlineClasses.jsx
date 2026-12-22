@@ -25,6 +25,14 @@ const fmtIST = (val) => {
   });
 };
 
+// Format a scheduled class date as "31 Dec 2026" (matches the rest of the
+// app). class_datetime is a wall-clock value shown as entered, so we format
+// the already-parsed Date directly — no timezone conversion, no value shift.
+const fmtDate = (dt) => {
+  if (!dt || isNaN(dt.getTime())) return '';
+  return dt.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+};
+
 // ---------------------------------------------------------------------
 //  openAuthedMedia - open a file served behind the /api auth gate (an
 //  UPLOADED recorded video at /admin/online-classes/video/:id) in a new
@@ -372,7 +380,7 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
                   </div>
 
                   <div className="mt-3 flex items-center gap-2 text-xs font-medium text-zinc-600">
-                    <span className="text-primary font-semibold">{dt.toLocaleDateString()}</span>
+                    <span className="text-primary font-semibold">{fmtDate(dt)}</span>
                     <span className="inline-flex items-center gap-1 text-zinc-500"><Clock className="size-3" />{dt.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>
                     {isExpired && <span className="text-[10px] font-bold text-red-500 uppercase tracking-tight">Expired</span>}
                   </div>
@@ -422,7 +430,7 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
                   return (
                     <tr key={c.id} className="hover:bg-zinc-50/60 transition-colors group">
                       <td className="px-5 py-4 whitespace-nowrap">
-                        <span className="text-primary font-semibold text-sm block">{dt.toLocaleDateString()}</span>
+                        <span className="text-primary font-semibold text-sm block">{fmtDate(dt)}</span>
                         <span className="text-zinc-500 text-[11px] font-medium mt-0.5 block flex items-center gap-1"><Clock className="size-3" />{dt.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>
                       </td>
                       <td className="px-5 py-4">
@@ -568,7 +576,7 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
 
               <div className="p-5 space-y-4">
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] font-medium text-zinc-500">
-                  <span className="inline-flex items-center gap-1.5"><Clock className="size-3.5 text-zinc-400" /> {vdt.toLocaleDateString()} \u00b7 {vdt.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>
+                  <span className="inline-flex items-center gap-1.5"><Clock className="size-3.5 text-zinc-400" /> {fmtDate(vdt)} \u00b7 {vdt.toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</span>
                   {vExpired && <span className="text-[10px] font-bold text-red-500 uppercase tracking-tight">Expired</span>}
                 </div>
                 <div className="flex flex-wrap gap-1.5">
