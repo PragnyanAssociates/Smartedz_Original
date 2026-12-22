@@ -442,18 +442,19 @@ export default function ActivityLogsTab({ data, user }) {
 
   useEffect(() => {
     if (!instId || !range.from || !range.to || person) return;
-    // Spinner only on a real change (period / role); the 15s auto-refresh
-    // updates the data silently so it feels live without a flash.
+    // Show the spinner only when the params actually change; the 15s
+    // auto-refresh updates silently. The "loaded key" is recorded when the
+    // data ARRIVES (not when the request starts), so a fast re-run — e.g.
+    // React Strict Mode's mount double-invoke — can never strand the spinner.
     const key = `${instId}|${range.from}|${range.to}|${roleQS}`;
-    const silent = key === lastKeyRef.current;
-    lastKeyRef.current = key;
+    const isNew = key !== lastKeyRef.current;
     let alive = true;
-    if (!silent) setLoading(true);
+    if (isNew) setLoading(true);
     fetch(`${API_BASE_URL}/admin/activity/summary/${instId}?from=${range.from}&to=${range.to}${roleQS}`)
       .then(r => r.json())
-      .then(d => { if (alive) setSummary(d && d.totals ? d : { users: [], totals: EMPTY_TOTALS }); })
+      .then(d => { if (!alive) return; setSummary(d && d.totals ? d : { users: [], totals: EMPTY_TOTALS }); lastKeyRef.current = key; })
       .catch(() => {})
-      .finally(() => { if (alive && !silent) setLoading(false); });
+      .finally(() => { if (alive && isNew) setLoading(false); });
     return () => { alive = false; };
   }, [instId, range.from, range.to, roleQS, person, refreshTick]);
 
@@ -762,18 +763,19 @@ function PersonActivity({ instId, person, data, aliasMap, onBack }) {
 
   useEffect(() => {
     if (!instId) return;
-    // Silent on the 15s auto-refresh — only spin and collapse on a real
-    // change, so an expanded session stays open while data refreshes live.
+    // Spinner only on a real params change; record the loaded key when the
+    // data ARRIVES, so a fast re-run (Strict Mode double-invoke) can't leave
+    // the spinner stuck — the daily view no longer needs a Monthly detour to
+    // unstick. The 15s refresh updates silently and keeps a session open.
     const key = `${range.from}|${range.to}|${uqs}`;
-    const silent = key === lastKeyRef.current;
-    lastKeyRef.current = key;
+    const isNew = key !== lastKeyRef.current;
     let alive = true;
-    if (!silent) { setLoading(true); setOpenSess(null); }
+    if (isNew) { setLoading(true); setOpenSess(null); }
     fetch(`${API_BASE_URL}/admin/activity/day/${instId}?from=${range.from}&to=${range.to}${uqs}`)
       .then(r => r.json())
-      .then(d => { if (alive) setData2(d && d.sessions ? d : { sessions: [], activities: [] }); })
+      .then(d => { if (!alive) return; setData2(d && d.sessions ? d : { sessions: [], activities: [] }); lastKeyRef.current = key; })
       .catch(() => {})
-      .finally(() => { if (alive && !silent) setLoading(false); });
+      .finally(() => { if (alive && isNew) setLoading(false); });
     return () => { alive = false; };
   }, [instId, range.from, range.to, uqs, refreshTick]);
 

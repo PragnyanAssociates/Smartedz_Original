@@ -4141,6 +4141,11 @@ app.post('/api/admin/attendance-settings', async (req, res) => {
 //     • 16.C.6 grade an attempt      -> notify that ONE student (result)
 //   Everything else (listing, attempts, auto-grade) is unchanged.
 //
+//   ASSIGNED-TEACHER VISIBILITY (NEW): a teacher now sees an online exam
+//   they CREATED or one the admin ASSIGNED to them (teacher_id) — the same
+//   rule Study Materials uses. See 16.B.1. "No Teacher" (teacher_id NULL)
+//   matches no teacher, so it stays with the admins and the class students.
+//
 //   NO ACADEMIC-YEAR SCOPING. Exams & schedules are plain per-institution
 //   records — they are NOT tied to the active academic year and there is
 //   no resolveYearId() call anywhere here. The academic_year_id columns
@@ -4389,6 +4394,10 @@ app.delete('/api/admin/exam-schedules/:id', async (req, res) => {
 // =====================================================================
 
 // --- 16.B.1 List exams created by/visible to a teacher ------------
+//   Admin sees every exam in the school. A teacher sees an exam they
+//   CREATED or one the admin ASSIGNED to them (teacher_id) — matching
+//   Study Materials. "No Teacher" (teacher_id NULL) matches no teacher,
+//   so it stays with the admins and the class's students only.
 app.get('/api/admin/exams/teacher/:teacherId', async (req, res) => {
     const { teacherId } = req.params;
     try {
@@ -4422,9 +4431,9 @@ app.get('/api/admin/exams/teacher/:teacherId', async (req, res) => {
                      LEFT JOIN subjects sub ON sub.id = e.subject_id
                      LEFT JOIN users u     ON u.id = e.created_by
                      LEFT JOIN users t     ON t.id = e.teacher_id
-                    WHERE e.created_by = ?
+                    WHERE e.institutionId = ? AND (e.created_by = ? OR e.teacher_id = ?)
                     ORDER BY e.created_at DESC`;
-            params = [teacherId];
+            params = [me.institutionId, teacherId, teacherId];
         }
         const [rows] = await db.execute(sql, params);
         res.json(rows);
@@ -4878,6 +4887,7 @@ app.post('/api/admin/attempts/:attemptId/grade', async (req, res) => {
         res.status(500).json({ error: err.message });
     } finally { conn.release(); }
 });
+
 
 
 
@@ -7915,6 +7925,11 @@ app.put('/api/admin/gallery/album/:instId/:title', async (req, res) => {
 // =====================================================================
 
 // --- 19.1 List homework for a teacher/admin -------------------------
+//   Admin sees every homework in the school. A teacher sees homework they
+//   CREATED or one the admin ASSIGNED to them (teacher_id) — the same rule
+//   Study Materials uses, so admin-assigned homework now shows on that
+//   teacher's screen too. "No Teacher" (teacher_id NULL) matches no teacher,
+//   so it stays with the admins and the class's students only.
 app.get('/api/admin/homework/teacher/:userId', async (req, res) => {
     const { userId } = req.params;
     try {
@@ -7949,8 +7964,8 @@ app.get('/api/admin/homework/teacher/:userId', async (req, res) => {
         } else {
             [rows] = await db.execute(
                 `${baseSelect}
-                  WHERE h.created_by = ?`,
-                [userId]);
+                  WHERE h.institutionId = ? AND (h.created_by = ? OR h.teacher_id = ?)`,
+                [me.institutionId, userId, userId]);
         }
         const decorated = rows.map(r => ({
             ...r,
@@ -9168,6 +9183,12 @@ async function onlineClassRecipientIds(institutionId, classId) {
 }
 
 // --- 22.1 List Classes for Admin/Teacher ---
+//   Super Admin / Developer see every class in the school. A non-admin
+//   (a teacher) sees a class when they CREATED it OR when the admin
+//   ASSIGNED it to them (teacher_id) — the same rule Study Materials uses,
+//   so an admin-assigned class now appears on that teacher's screen too.
+//   A class with "No Teacher" (teacher_id NULL) matches no teacher here, so
+//   it stays with the admins and the class's students only.
 app.get('/api/admin/online-classes/:instId', async (req, res) => {
     const instId = req.auth.role === 'Developer' ? req.params.instId : req.auth.institutionId;
     const userId = req.auth.userId;
@@ -9198,10 +9219,10 @@ app.get('/api/admin/online-classes/:instId', async (req, res) => {
                   LEFT JOIN subjects s ON s.id = o.subject_id
                   LEFT JOIN users t ON t.id = o.teacher_id
                   LEFT JOIN users cb ON cb.id = o.created_by
-                 WHERE o.institutionId = ? AND o.created_by = ?
+                 WHERE o.institutionId = ? AND (o.created_by = ? OR o.teacher_id = ?)
                  ORDER BY o.class_datetime DESC`;
 
-        const params = isSystemAdmin ? [instId] : [instId, userId];
+        const params = isSystemAdmin ? [instId] : [instId, userId, userId];
         const [rows] = await db.execute(query, params);
         res.json(rows);
     } catch (err) { res.status(500).json({ error: err.message }); }
@@ -9400,6 +9421,11 @@ const labUpload = multer({
 });
 
 // --- 21.1 List labs for a teacher/admin ---
+//   Admin sees every lab in the school. A teacher sees a lab they CREATED
+//   OR one the admin ASSIGNED to them (teacher_id) — the same rule Study
+//   Materials uses, so an admin-assigned lab now shows on that teacher's
+//   screen too. A lab with "No Teacher" (teacher_id NULL) matches no
+//   teacher, so it stays with the admins and the class's students only.
 app.get('/api/admin/labs/teacher/:userId', async (req, res) => {
     const { userId } = req.params;
     try {
@@ -9429,7 +9455,11 @@ app.get('/api/admin/labs/teacher/:userId', async (req, res) => {
         if (isAdmin) {
             [rows] = await db.execute(`${baseSelect} WHERE l.institutionId = ? ORDER BY l.created_at DESC`, [me.institutionId]);
         } else {
-            [rows] = await db.execute(`${baseSelect} WHERE l.created_by = ? ORDER BY l.created_at DESC`, [userId]);
+            [rows] = await db.execute(
+                `${baseSelect}
+                  WHERE l.institutionId = ? AND (l.created_by = ? OR l.teacher_id = ?)
+                  ORDER BY l.created_at DESC`,
+                [me.institutionId, userId, userId]);
         }
         res.json(rows.map(r => ({ ...r, class_group: `${r.className || ''}${r.section ? ' - ' + r.section : ''}` })));
     } catch (err) { res.status(500).json({ error: err.message }); }
