@@ -25441,6 +25441,8 @@ function activityGuard(req, res) {
 }
 
 // --- A.2  Range summary + per-user breakdown (cards + list) ---------
+//   `last_ended` is the person's most recent logout time in the range —
+//   used by the "Logged out" list on the overview.
 app.get('/api/admin/activity/summary/:instId', async (req, res) => {
     const instId = activityGuard(req, res); if (!instId) return;
     const { from, to } = req.query;
@@ -25451,6 +25453,7 @@ app.get('/api/admin/activity/summary/:instId', async (req, res) => {
                     COUNT(s.id) AS logins,
                     COALESCE(SUM(TIMESTAMPDIFF(SECOND, s.started_at, COALESCE(s.ended_at, s.last_seen))), 0) AS active_seconds,
                     MAX(s.last_seen) AS last_seen,
+                    MAX(s.ended_at)  AS last_ended,
                     MAX(s.ended_at IS NULL AND s.last_seen > (NOW() - INTERVAL ${ACT_ONLINE_SECONDS} SECOND)) AS online
                FROM user_sessions s
                JOIN users u ON u.id = s.user_id
@@ -25509,12 +25512,21 @@ app.get('/api/admin/activity/days/:instId', async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
-// --- A.4  One day's detail: sessions + action feed ------------------
+// --- A.4  Detail: sessions + action feed -----------------------------
+//   Accepts EITHER ?date=YYYY-MM-DD  (one day)  OR  ?from=&to=  (range).
+//   The person view sends a range and groups the sessions by day on the
+//   client. Each activity carries its session_id so the client can show
+//   "what they did" under the session you click.
 app.get('/api/admin/activity/day/:instId', async (req, res) => {
     const instId = activityGuard(req, res); if (!instId) return;
-    const { date } = req.query;
+    const { date, from, to } = req.query;
+    const useRange = !!(from && to);
     try {
         const scS = activityScope(req.query, 's.user_id');
+        const sWhere = useRange
+            ? `DATE(CONVERT_TZ(s.started_at, '+00:00', '${IST}')) BETWEEN ? AND ?`
+            : `DATE(CONVERT_TZ(s.started_at, '+00:00', '${IST}')) = ?`;
+        const sDateParams = useRange ? [from, to] : [date];
         const [sessions] = await db.execute(
             `SELECT s.id, s.user_id, u.name AS user_name, u.role, u.profile_pic,
                     s.started_at, s.ended_at, s.last_seen, s.end_reason, s.user_agent,
@@ -25522,21 +25534,25 @@ app.get('/api/admin/activity/day/:instId', async (req, res) => {
                     (s.ended_at IS NULL AND s.last_seen > (NOW() - INTERVAL ${ACT_ONLINE_SECONDS} SECOND)) AS online
                FROM user_sessions s JOIN users u ON u.id = s.user_id
               WHERE s.institutionId = ?
-                AND DATE(CONVERT_TZ(s.started_at, '+00:00', '${IST}')) = ?
+                AND ${sWhere}
                 ${scS.clause}
               ORDER BY s.started_at ASC`,
-            [instId, date, ...scS.params]
+            [instId, ...sDateParams, ...scS.params]
         );
         const scA = activityScope(req.query, 'a.user_id');
+        const aWhere = useRange
+            ? `DATE(CONVERT_TZ(a.created_at, '+00:00', '${IST}')) BETWEEN ? AND ?`
+            : `DATE(CONVERT_TZ(a.created_at, '+00:00', '${IST}')) = ?`;
+        const aDateParams = useRange ? [from, to] : [date];
         const [activities] = await db.execute(
-            `SELECT a.id, a.user_id, u.name AS user_name, u.role,
+            `SELECT a.id, a.user_id, a.session_id, u.name AS user_name, u.role,
                     a.verb, a.module, a.method, a.created_at
                FROM user_activity_log a JOIN users u ON u.id = a.user_id
               WHERE a.institutionId = ?
-                AND DATE(CONVERT_TZ(a.created_at, '+00:00', '${IST}')) = ?
+                AND ${aWhere}
                 ${scA.clause}
               ORDER BY a.created_at ASC`,
-            [instId, date, ...scA.params]
+            [instId, ...aDateParams, ...scA.params]
         );
         res.json({
             sessions: sessions.map(s => ({ ...s, online: Number(s.online) === 1, active_seconds: Number(s.active_seconds || 0) })),
