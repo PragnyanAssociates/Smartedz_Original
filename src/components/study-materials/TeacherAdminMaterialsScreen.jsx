@@ -191,6 +191,7 @@ export default function TeacherAdminMaterialsScreen() {
 
   const [dbClasses, setDbClasses] = useState([]);
   const [dbSubjects, setDbSubjects] = useState([]);
+  const [dbTeachers, setDbTeachers] = useState([]);
 
   const fetchMaterialsAndData = useCallback(async () => {
     if (!user?.id || !user?.institutionId) return;
@@ -203,6 +204,7 @@ export default function TeacherAdminMaterialsScreen() {
       const dbData = await dbRes.json();
       setDbClasses(dbData.classes || []);
       setDbSubjects(dbData.subjects || []);
+      setDbTeachers((dbData.users || []).filter(u => (u.role || '').toLowerCase().includes('teacher')));
     } catch (error) {
       console.error(error);
     } finally {
@@ -374,6 +376,12 @@ export default function TeacherAdminMaterialsScreen() {
                       </div>
                     )}
 
+                    {item.teacher_name && (
+                      <div className="text-[11px] text-zinc-500 mb-3 break-words">
+                        <span className="font-semibold text-zinc-600">Teacher:</span> {item.teacher_name}
+                      </div>
+                    )}
+
                     <div className="flex flex-wrap gap-1.5 mb-3">
                       <span className="text-[10px] font-semibold uppercase tracking-wider bg-zinc-100 text-zinc-600 px-2 py-1 rounded">
                         {item.className} {item.section}
@@ -438,6 +446,7 @@ export default function TeacherAdminMaterialsScreen() {
                       <td className="px-5 py-4 text-xs font-medium text-zinc-600">
                         <div>{item.className}{item.section ? ` ${item.section}` : ''}</div>
                         {item.subject_name && <div className="text-[11px] text-zinc-400 mt-0.5">{item.subject_name}</div>}
+                        {item.teacher_name && <div className="text-[11px] text-zinc-400 mt-0.5">Teacher: {item.teacher_name}</div>}
                       </td>
                       <td className="px-5 py-4 text-xs font-medium text-zinc-600 whitespace-nowrap">
                         <div>{item.uploaded_by_name || '\u2014'}</div>
@@ -491,6 +500,7 @@ export default function TeacherAdminMaterialsScreen() {
           onSave={fetchMaterialsAndData}
           dbClasses={dbClasses}
           dbSubjects={dbSubjects}
+          dbTeachers={dbTeachers}
         />
       )}
     </div>
@@ -551,6 +561,12 @@ function MaterialViewerModal({ item, onClose }) {
               </span>
             )}
           </div>
+
+          {item.teacher_name && (
+            <div className="text-[11px] text-zinc-500">
+              <span className="font-semibold text-zinc-600">Teacher:</span> {item.teacher_name}
+            </div>
+          )}
 
           {item.description && (
             <div>
@@ -614,7 +630,7 @@ function MaterialViewerModal({ item, onClose }) {
 // -----------------------------------------------------------------
 // Subcomponents
 // -----------------------------------------------------------------
-const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects }) => {
+const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects, dbTeachers }) => {
   const { user } = useAuth();
   const isEditMode = !!material;
   const [formData, setFormData] = useState({
@@ -622,6 +638,7 @@ const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects })
     description: isEditMode ? material.description : "",
     subject_id: isEditMode ? material.subject_id || "" : "",
     class_id: isEditMode ? material.class_id : "",
+    teacher_id: isEditMode ? material.teacher_id || "" : "",
     material_type: isEditMode ? material.material_type : "Notes",
     external_link: isEditMode ? material.external_link || "" : ""
   });
@@ -719,6 +736,19 @@ const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects })
                     <option value="">No Subject</option>
                     {dbSubjects.map(s => (
                       <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                  <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Teacher</label>
+                <div className="relative">
+                  <select value={formData.teacher_id} onChange={e => setFormData({...formData, teacher_id: e.target.value})} className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+                    <option value="">No Teacher</option>
+                    {(dbTeachers || []).map(t => (
+                      <option key={t.id} value={t.id}>{t.name}</option>
                     ))}
                   </select>
                   <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />

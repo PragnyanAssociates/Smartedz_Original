@@ -10168,11 +10168,13 @@ app.get('/api/admin/study-materials/:instId', async (req, res) => {
         }
 
         let query = `
-            SELECT m.*, c.className, c.section, s.name AS subject_name, u.name AS uploaded_by_name
+            SELECT m.*, c.className, c.section, s.name AS subject_name,
+                   u.name AS uploaded_by_name, t.name AS teacher_name
               FROM study_materials m
               LEFT JOIN classes c ON c.id = m.class_id
               LEFT JOIN subjects s ON s.id = m.subject_id
               LEFT JOIN users u ON u.id = m.uploaded_by
+              LEFT JOIN users t ON t.id = m.teacher_id
              WHERE m.institutionId = ?
         `;
         let params = [instId];
@@ -10198,11 +10200,13 @@ app.get('/api/admin/study-materials/student/:studentId', async (req, res) => {
         if (!sameTenant(req, u[0].institutionId)) return res.status(403).json({ error: 'This student belongs to another institution.' });
 
         const [rows] = await db.execute(
-            `SELECT m.*, c.className, c.section, s.name AS subject_name, u.name AS uploaded_by_name
+            `SELECT m.*, c.className, c.section, s.name AS subject_name,
+                    u.name AS uploaded_by_name, t.name AS teacher_name
                FROM study_materials m
                LEFT JOIN classes c ON c.id = m.class_id
                LEFT JOIN subjects s ON s.id = m.subject_id
                LEFT JOIN users u ON u.id = m.uploaded_by
+               LEFT JOIN users t ON t.id = m.teacher_id
               WHERE m.institutionId = ? AND m.class_id = ?
               ORDER BY m.created_at DESC`,
             [u[0].institutionId, u[0].class_id || 0]
@@ -10216,7 +10220,7 @@ app.post('/api/admin/study-materials', async (req, res) => {
     const institutionId = req.auth.institutionId;
     const uploaded_by = req.auth.userId;
     const {
-        title, description, class_id, subject_id,
+        title, description, class_id, subject_id, teacher_id,
         material_type, external_link, materialFile, files
     } = req.body;
 
@@ -10236,10 +10240,10 @@ app.post('/api/admin/study-materials', async (req, res) => {
 
         const [result] = await db.execute(
             `INSERT INTO study_materials
-               (institutionId, title, description, class_id, subject_id, material_type, file_path, files, external_link, uploaded_by)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               (institutionId, title, description, class_id, subject_id, teacher_id, material_type, file_path, files, external_link, uploaded_by)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
-                institutionId, title, description || null, class_id, subject_id || null,
+                institutionId, title, description || null, class_id, subject_id || null, teacher_id || null,
                 material_type || 'Notes', legacyFilePath, filesJson, external_link || null, uploaded_by
             ]
         );
@@ -10262,7 +10266,7 @@ app.post('/api/admin/study-materials', async (req, res) => {
 // --- 24.4 Update Material (ownership + class ownership) ---
 app.put('/api/admin/study-materials/:id', async (req, res) => {
     const {
-        title, description, class_id, subject_id,
+        title, description, class_id, subject_id, teacher_id,
         material_type, external_link, materialFile, files
     } = req.body;
 
@@ -10279,10 +10283,10 @@ app.put('/api/admin/study-materials/:id', async (req, res) => {
 
         let updateQuery = `
             UPDATE study_materials
-               SET title=?, description=?, class_id=?, subject_id=?, material_type=?, external_link=?
+               SET title=?, description=?, class_id=?, subject_id=?, teacher_id=?, material_type=?, external_link=?
         `;
         let params = [
-            title, description || null, class_id, subject_id || null,
+            title, description || null, class_id, subject_id || null, teacher_id || null,
             material_type || 'Notes', external_link || null
         ];
 

@@ -206,6 +206,7 @@ export default function StudentMaterialsScreen() {
     return materials.filter(m =>
       (m.title && m.title.toLowerCase().includes(q)) ||
       (m.subject_name && m.subject_name.toLowerCase().includes(q)) ||
+      (m.teacher_name && m.teacher_name.toLowerCase().includes(q)) ||
       (m.uploaded_by_name && m.uploaded_by_name.toLowerCase().includes(q))
     );
   }, [materials, query]);
@@ -300,6 +301,11 @@ export default function StudentMaterialsScreen() {
                         </span>
                       </div>
                     )}
+                    {item.teacher_name && (
+                      <div className="text-[11px] text-zinc-500 mb-3 break-words">
+                        <span className="font-semibold text-zinc-600">Teacher:</span> {item.teacher_name}
+                      </div>
+                    )}
                     {item.description && <p className="text-xs text-zinc-500 line-clamp-2 leading-relaxed">{item.description}</p>}
                   </div>
                   
@@ -351,7 +357,10 @@ export default function StudentMaterialsScreen() {
                         </div>
                       </td>
                       <td className="px-5 py-4 text-xs font-medium text-zinc-600 whitespace-nowrap">{item.material_type}</td>
-                      <td className="px-5 py-4 text-xs font-medium text-zinc-600">{item.subject_name || '\u2014'}</td>
+                      <td className="px-5 py-4 text-xs font-medium text-zinc-600">
+                        <div>{item.subject_name || '\u2014'}</div>
+                        {item.teacher_name && <div className="text-[11px] text-zinc-400 mt-0.5">Teacher: {item.teacher_name}</div>}
+                      </td>
                       <td className="px-5 py-4 text-xs font-medium text-zinc-600 whitespace-nowrap">
                         <div>{item.uploaded_by_name || '\u2014'}</div>
                         {item.created_at && <div className="text-[11px] text-zinc-400 mt-0.5">{fmtIST(item.created_at)}</div>}
@@ -434,6 +443,12 @@ function MaterialViewerModal({ item, onClose }) {
               <span className="text-[10px] font-semibold uppercase tracking-wider bg-zinc-100 text-zinc-600 px-2 py-1 rounded">
                 {item.subject_name}
               </span>
+            </div>
+          )}
+
+          {item.teacher_name && (
+            <div className="text-[11px] text-zinc-500">
+              <span className="font-semibold text-zinc-600">Teacher:</span> {item.teacher_name}
             </div>
           )}
 
