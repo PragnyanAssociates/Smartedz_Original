@@ -197,6 +197,18 @@ app.use('/api', (req, res, next) => {
     next();
 });
 
+// ---- ACTIVITY LOGGER: record every successful mutation --------------
+//   Runs immediately AFTER the gate above, so req.auth is already set
+//   (and it only fires for /api requests). This is the ONE line that
+//   makes the Activity Logs tab capture every create / edit / delete
+//   across all modules — no per-route edits needed.
+//
+//   `activityLogger` itself is defined in the Activity Logs section
+//   (activity_logs_section.js). The arrow wrapper below defers the
+//   lookup to request time, so it works no matter where in index.js you
+//   paste that section (above or below this line) or how it's declared.
+app.use('/api', (req, res, next) => activityLogger(req, res, next));
+
 // ---- helpers used by the per-route tenant scoping (Part 2) ----------
 //
 // sameTenant(req, instId): true when the caller may act on this
@@ -354,9 +366,17 @@ async function syncTeacherSubjects(conn, userId, role, subjectIds) {
 // =====================================================================
 // === REPLACE Section 1 — LOGIN (plan now walks up to the group) ======
 //
-//   Only change vs your current login: when the user's institution has a
-//   parent_id (i.e. it's a branch), the plan-expiry check reads the
-//   GROUP's plan instead of the branch's own (branches inherit).
+//   Changes vs your current login:
+//     1) When the user's institution has a parent_id (i.e. it's a branch),
+//        the plan-expiry check reads the GROUP's plan instead of the
+//        branch's own (branches inherit).
+//     2) ACTIVITY LOGS: on a successful login for a school member we open
+//        a row in user_sessions and return its id as `session_id`. The
+//        client stores it and sends it back as X-Session-Id on every
+//        request and on logout, so login/logout times are EXACT (not
+//        guessed from a gap). Developers have no single school, so they
+//        get no session. This is fire-and-forget — a logging hiccup can
+//        never block a real login.
 // =====================================================================
 app.post('/api/login', async (req, res) => {
     const identifier = req.body.identifier || req.body.email;
@@ -391,8 +411,29 @@ app.post('/api/login', async (req, res) => {
         }
 
         const token = jwt.sign({ id: user.id, role: user.role, instId: user.institutionId }, JWT_SECRET, { expiresIn: '24h' });
+
+        // --- Activity Logs: open a login session (exact login/logout time) ---
+        let session_id = null;
+        if (user.institutionId) {
+            try {
+                const ua = (req.headers['user-agent'] || '').slice(0, 255);
+                const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim()
+                           || req.socket?.remoteAddress || null;
+                const [sres] = await db.execute(
+                    `INSERT INTO user_sessions (institutionId, user_id, started_at, last_seen, ip, user_agent)
+                     VALUES (?, ?, NOW(), NOW(), ?, ?)`,
+                    [user.institutionId, user.id, ip, ua]
+                );
+                session_id = sres.insertId;
+                logActivity({
+                    institutionId: user.institutionId, user_id: user.id, session_id,
+                    verb: 'Signed in', module: 'Auth', method: 'POST', path: '/api/login'
+                });
+            } catch (e) { console.warn('[session start]', e.message); }
+        }
+
         res.json({
-            success: true, token,
+            success: true, token, session_id,
             user: {
                 id: user.id, name: user.name, email: user.email,
                 username: user.username, role: user.role,
@@ -736,7 +777,7 @@ function _ownsGroup(req, groupId) {
     if (req.auth.role === 'Developer') return true;
     return String(req.auth.institutionId) === String(groupId);
 }
- 
+
 app.get('/api/group/data/:groupId', async (req, res) => {
     const { groupId } = req.params;
     if (!_ownsGroup(req, groupId)) return res.status(403).json({ error: 'You can only view your own group.' });
@@ -744,13 +785,13 @@ app.get('/api/group/data/:groupId', async (req, res) => {
         const [grpRows] = await db.execute('SELECT * FROM institutions WHERE id = ? AND type = "Group"', [groupId]);
         if (grpRows.length === 0) return res.status(404).json({ error: 'Group not found.' });
         const group = { ...grpRows[0], ...computePlanStatus(grpRows[0].usage_plan, grpRows[0].plan_start_date) };
- 
+
         const [branches] = await db.execute('SELECT * FROM institutions WHERE parent_id = ? ORDER BY created_at DESC', [groupId]);
         const decorated = branches.map(b => ({
             ...b, usage_plan: group.usage_plan, plan_start_date: group.plan_start_date,
             ...computePlanStatus(group.usage_plan, group.plan_start_date)
         }));
- 
+
         const branchIds = branches.map(b => b.id);
         let users = [];
         if (branchIds.length) {
@@ -764,26 +805,26 @@ app.get('/api/group/data/:groupId', async (req, res) => {
         res.json({ group, branches: decorated, users });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
- 
+
 app.post('/api/group/:groupId/branch', async (req, res) => {
     const { groupId } = req.params;
     if (!_ownsGroup(req, groupId)) return res.status(403).json({ error: 'You can only add branches to your own group.' });
     const { name, type, logo, schoolKey, school_email, phone,
             superAdminName, superAdminEmail, superAdminPassword } = req.body;
     const branchType = ['School', 'College', 'Tuition'].includes(type) ? type : 'School';
- 
+
     const conn = await db.getConnection();
     try {
         await conn.beginTransaction();
         const [grp] = await conn.execute('SELECT id FROM institutions WHERE id = ? AND type = "Group"', [groupId]);
         if (grp.length === 0) { await conn.rollback(); return res.status(404).json({ error: 'Group not found.' }); }
- 
+
         const [inst] = await conn.execute(
             'INSERT INTO institutions (name, type, parent_id, logo, schoolKey, school_email, phone, usage_plan, plan_start_date) VALUES (?, ?, ?, ?, ?, ?, ?, "Full Time", CURDATE())',
             [name, branchType, groupId, logo, schoolKey, school_email, phone]
         );
         const instId = inst.insertId;
- 
+
         await conn.execute(
             'INSERT INTO users (name, email, password, role, institutionId) VALUES (?, ?, ?, "Super Admin", ?)',
             [superAdminName, superAdminEmail, superAdminPassword, instId]
@@ -791,7 +832,7 @@ app.post('/api/group/:groupId/branch', async (req, res) => {
         for (const roleName of SYSTEM_ROLES) {
             await conn.execute('INSERT IGNORE INTO roles (role_name, institutionId) VALUES (?, ?)', [roleName, instId]);
         }
- 
+
         await conn.commit();
         res.json({ success: true, id: instId });
     } catch (err) {
@@ -802,20 +843,20 @@ app.post('/api/group/:groupId/branch', async (req, res) => {
         res.status(500).json({ error: err.message });
     } finally { conn.release(); }
 });
- 
+
 app.put('/api/group/:groupId/branch/:id', async (req, res) => {
     const { groupId, id } = req.params;
     if (!_ownsGroup(req, groupId)) return res.status(403).json({ error: 'You can only edit branches in your own group.' });
     const { name, type, logo, school_email, phone,
             superAdminName, superAdminEmail, superAdminPassword } = req.body;
     const branchType = ['School', 'College', 'Tuition'].includes(type) ? type : 'School';
- 
+
     const conn = await db.getConnection();
     try {
         await conn.beginTransaction();
         const [own] = await conn.execute('SELECT id FROM institutions WHERE id = ? AND parent_id = ?', [id, groupId]);
         if (own.length === 0) { await conn.rollback(); return res.status(404).json({ error: 'Branch not found in this group.' }); }
- 
+
         await conn.execute(
             'UPDATE institutions SET name=?, type=?, logo=?, school_email=?, phone=? WHERE id=?',
             [name, branchType, logo, school_email, phone, id]
@@ -831,7 +872,7 @@ app.put('/api/group/:groupId/branch/:id', async (req, res) => {
         res.status(500).json({ error: err.message });
     } finally { conn.release(); }
 });
- 
+
 app.delete('/api/group/:groupId/branch/:id', async (req, res) => {
     const { groupId, id } = req.params;
     if (!_ownsGroup(req, groupId)) return res.status(403).json({ error: 'You can only delete branches in your own group.' });
@@ -18369,6 +18410,22 @@ app.post('/api/presence/ping', async (req, res) => {
              ON DUPLICATE KEY UPDATE institutionId = VALUES(institutionId), last_seen = NOW()`,
             [req.auth.userId, req.auth.institutionId]
         );
+
+        // --- Activity Logs: keep THIS login session's heartbeat fresh ---
+        //   The idle sweep closes a session when its last_seen goes stale
+        //   (crash / tab-close), so refreshing it here keeps an active
+        //   user's session open. The session id arrives in the X-Session-Id
+        //   header (fallback: body). Fire-and-forget — presence must never
+        //   fail because of this.
+        const sid = req.headers['x-session-id'] || req.body.session_id;
+        if (sid) {
+            db.execute(
+                `UPDATE user_sessions SET last_seen = NOW()
+                  WHERE id = ? AND user_id = ? AND ended_at IS NULL`,
+                [sid, req.auth.userId]
+            ).catch(() => {});
+        }
+
         res.json({ success: true });
     } catch (err) {
         // Presence is best-effort — never surface an error to the UI.
@@ -25182,6 +25239,326 @@ app.post('/api/smarty/cache/clear', async (req, res) => {
 //  They're safe to call fire-and-forget. If you skip them, just press
 //  "Rebuild book index" in Smarty → Smarty AI after adding material.
 // =====================================================================
+
+
+
+
+// =====================================================================
+// === 30. ACTIVITY LOGS  (TENANT-SCOPED, SUPER-ADMIN ONLY) ============
+//
+//   Tracks, per school, each user's sessions (login -> logout, time
+//   spent, logins/day, online now) and a feed of every create/edit/
+//   delete action they perform across ALL modules. Visible only to the
+//   school's Super Admin (and Developer for support).
+//
+//   HOW IT WORKS
+//     • /api/login opens a user_sessions row and returns session_id.
+//     • The browser sends that id on every request as  X-Session-Id
+//       (added by the fetch interceptor in AuthContext), so:
+//         - /api/presence/ping keeps the session's last_seen fresh,
+//         - the activityLogger middleware stamps each mutation with it.
+//     • Explicit sign-out calls /api/presence/logout -> EXACT logout time.
+//     • Tab-close / crash: a 5-min idle sweep closes the session at its
+//       last heartbeat (end_reason='idle'). Refresh never ends a session.
+//     • Data older than RETENTION_DAYS (90) is pruned daily.
+//
+//   RUN ONCE (also auto-created at boot with CREATE TABLE IF NOT EXISTS):
+//     CREATE TABLE user_sessions (
+//       id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+//       institutionId INT NOT NULL,
+//       user_id INT NOT NULL,
+//       started_at DATETIME NOT NULL,
+//       last_seen  DATETIME NOT NULL,
+//       ended_at   DATETIME NULL,
+//       end_reason VARCHAR(16) NULL,
+//       ip VARCHAR(64) NULL,
+//       user_agent VARCHAR(255) NULL,
+//       KEY idx_sess (institutionId, user_id, started_at),
+//       KEY idx_sess_open (institutionId, ended_at, last_seen)
+//     );
+//     CREATE TABLE user_activity_log (
+//       id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+//       institutionId INT NOT NULL,
+//       user_id INT NOT NULL,
+//       session_id BIGINT NULL,
+//       verb VARCHAR(24) NULL,
+//       module VARCHAR(48) NULL,
+//       method VARCHAR(8) NULL,
+//       path VARCHAR(255) NULL,
+//       created_at DATETIME NOT NULL,
+//       KEY idx_act (institutionId, user_id, created_at)
+//     );
+// =====================================================================
+
+const ACT_RETENTION_DAYS = 90;      // auto-prune anything older than this
+const ACT_IDLE_MINUTES   = 5;       // no ping for this long -> session closed at last_seen
+const ACT_ONLINE_SECONDS = 60;      // "online now" = open session seen within this window
+const IST = '+05:30';               // group days in IST regardless of server TZ
+
+// Self-heal the tables at boot (safe to run every start).
+(async () => {
+    try {
+        await db.execute(`CREATE TABLE IF NOT EXISTS user_sessions (
+            id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            institutionId INT NOT NULL,
+            user_id INT NOT NULL,
+            started_at DATETIME NOT NULL,
+            last_seen  DATETIME NOT NULL,
+            ended_at   DATETIME NULL,
+            end_reason VARCHAR(16) NULL,
+            ip VARCHAR(64) NULL,
+            user_agent VARCHAR(255) NULL,
+            KEY idx_sess (institutionId, user_id, started_at),
+            KEY idx_sess_open (institutionId, ended_at, last_seen)
+        )`);
+        await db.execute(`CREATE TABLE IF NOT EXISTS user_activity_log (
+            id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            institutionId INT NOT NULL,
+            user_id INT NOT NULL,
+            session_id BIGINT NULL,
+            verb VARCHAR(24) NULL,
+            module VARCHAR(48) NULL,
+            method VARCHAR(8) NULL,
+            path VARCHAR(255) NULL,
+            created_at DATETIME NOT NULL,
+            KEY idx_act (institutionId, user_id, created_at)
+        )`);
+    } catch (e) { console.warn('[activity init]', e.message); }
+})();
+
+// Fire-and-forget activity writer. Never throws into the caller.
+function logActivity({ institutionId, user_id, session_id, verb, module, method, path }) {
+    if (!institutionId || !user_id) return;
+    db.execute(
+        `INSERT INTO user_activity_log (institutionId, user_id, session_id, verb, module, method, path, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NOW())`,
+        [institutionId, user_id, session_id || null, verb || null, module || null,
+         method || null, (path || '').slice(0, 255)]
+    ).catch(() => {});
+}
+
+// Human-readable module name from a request path.
+const ACT_MODULE_LABELS = {
+    'homework': 'Homework', 'exams': 'Online Exams', 'exam-schedules': 'Exam Schedules',
+    'study-materials': 'Study Materials', 'labs': 'Digital Labs', 'online-classes': 'Online Classes',
+    'ptm': 'PTM', 'meals': 'Food', 'gallery': 'Gallery', 'transport': 'Transport',
+    'users': 'Users', 'subjects': 'Subjects', 'classes': 'Classes', 'roles': 'Roles',
+    'permissions': 'Permissions', 'attendance': 'Attendance', 'timetable': 'Timetable',
+    'fee': 'Fees', 'fees': 'Fees', 'expenses': 'Daily Expenses', 'inventory': 'Inventory',
+    'assets': 'Inventory & Assets', 'library': 'Library', 'admissions': 'Admissions',
+    'syllabus': 'Syllabus', 'groups': 'Group Chat', 'notifications': 'Notifications',
+    'support': 'Support', 'reports': 'Reports', 'performance': 'Performance',
+    'academic-years': 'Academics', 'promotion': 'Promotion', 'alumni': 'Alumni',
+    'attempts': 'Online Exams', 'smarty': 'Smarty', 'profile': 'Profile'
+};
+function describeAction(method, path) {
+    const verb = method === 'POST' ? 'Created'
+        : (method === 'PUT' || method === 'PATCH') ? 'Updated'
+        : method === 'DELETE' ? 'Deleted' : method;
+    let rest = String(path || '').replace(/^\/api\/?/, '').replace(/^admin\/?/, '');
+    const seg = (rest.split('?')[0].split('/').filter(Boolean)[0] || 'app').toLowerCase();
+    const label = ACT_MODULE_LABELS[seg] ||
+        seg.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
+    return { verb, module: label };
+}
+
+// --- MIDDLEWARE: log every successful mutation ----------------------
+//   MOUNT THIS EARLY — add  `app.use(activityLogger);`  right after your
+//   auth middleware (so req.auth exists) and BEFORE your route handlers.
+//   It logs on response 'finish', so a slow DB write never delays the API.
+function activityLogger(req, res, next) {
+    try {
+        const m = req.method;
+        if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return next();
+        const p = req.path || req.originalUrl || '';
+        if (/\/presence\/(ping|logout)\b/.test(p)) return next();   // handled elsewhere
+        if (/\/login\b/.test(p)) return next();                     // logged at login
+        if (/\/admin\/activity\b/.test(p)) return next();           // the log's own reads
+        res.on('finish', () => {
+            try {
+                if (res.statusCode >= 400) return;                  // only successful actions
+                const a = req.auth;
+                if (!a || !a.userId || !a.institutionId) return;
+                const { verb, module } = describeAction(m, p);
+                logActivity({
+                    institutionId: a.institutionId, user_id: a.userId,
+                    session_id: req.headers['x-session-id'] || null,
+                    verb, module, method: m, path: p
+                });
+            } catch (_) {}
+        });
+    } catch (_) {}
+    next();
+}
+
+// --- A.1  Explicit sign-out — EXACT logout time ---------------------
+//   Called by the app on sign-out (keepalive fetch, so it survives the
+//   redirect). Closes the caller's open session now.
+app.post('/api/presence/logout', async (req, res) => {
+    try {
+        if (!req.auth || !req.auth.userId) return res.json({ success: true });
+        const sid = req.headers['x-session-id'] || req.body.session_id || null;
+        if (sid) {
+            await db.execute(
+                `UPDATE user_sessions SET ended_at = NOW(), end_reason = 'logout'
+                  WHERE id = ? AND user_id = ? AND ended_at IS NULL`,
+                [sid, req.auth.userId]
+            );
+        } else {
+            // No id? close the most recent open session for this user.
+            await db.execute(
+                `UPDATE user_sessions SET ended_at = NOW(), end_reason = 'logout'
+                  WHERE user_id = ? AND ended_at IS NULL
+                  ORDER BY started_at DESC LIMIT 1`,
+                [req.auth.userId]
+            );
+        }
+        if (req.auth.institutionId) {
+            logActivity({ institutionId: req.auth.institutionId, user_id: req.auth.userId,
+                session_id: sid, verb: 'Signed out', module: 'Auth', method: 'POST', path: '/api/presence/logout' });
+        }
+        res.json({ success: true });
+    } catch (err) { res.json({ success: false }); }
+});
+
+// --- Scope helper: build a WHERE fragment for all / role / one user -
+//   Returns { clause, params } to append to a query that has `u` = users
+//   alias available (for role) and the base table aliased for user_id.
+function activityScope(q, userCol) {
+    const clause = [];
+    const params = [];
+    if (q.user_id) { clause.push(`${userCol} = ?`); params.push(q.user_id); }
+    else if (q.role) { clause.push(`u.role = ?`); params.push(q.role); }
+    return { clause: clause.length ? ' AND ' + clause.join(' AND ') : '', params };
+}
+function activityGuard(req, res) {
+    const role = String(req.auth.role || '');
+    if (role !== 'Super Admin' && role !== 'Developer') {
+        res.status(403).json({ error: 'Only the Super Admin can view activity logs.' });
+        return null;
+    }
+    return role === 'Developer' ? req.params.instId : req.auth.institutionId;
+}
+
+// --- A.2  Range summary + per-user breakdown (cards + list) ---------
+app.get('/api/admin/activity/summary/:instId', async (req, res) => {
+    const instId = activityGuard(req, res); if (!instId) return;
+    const { from, to } = req.query;
+    try {
+        const sc = activityScope(req.query, 's.user_id');
+        const [rows] = await db.execute(
+            `SELECT u.id AS user_id, u.name, u.role, u.profile_pic,
+                    COUNT(s.id) AS logins,
+                    COALESCE(SUM(TIMESTAMPDIFF(SECOND, s.started_at, COALESCE(s.ended_at, s.last_seen))), 0) AS active_seconds,
+                    MAX(s.last_seen) AS last_seen,
+                    MAX(s.ended_at IS NULL AND s.last_seen > (NOW() - INTERVAL ${ACT_ONLINE_SECONDS} SECOND)) AS online
+               FROM user_sessions s
+               JOIN users u ON u.id = s.user_id
+              WHERE s.institutionId = ?
+                AND DATE(CONVERT_TZ(s.started_at, '+00:00', '${IST}')) BETWEEN ? AND ?
+                ${sc.clause}
+              GROUP BY u.id, u.name, u.role, u.profile_pic
+              ORDER BY active_seconds DESC, u.name ASC`,
+            [instId, from, to, ...sc.params]
+        );
+        const users = rows.map(r => ({
+            ...r, online: Number(r.online) === 1,
+            active_seconds: Number(r.active_seconds), logins: Number(r.logins)
+        }));
+        const totals = users.reduce((t, r) => {
+            t.logins += r.logins; t.active_seconds += r.active_seconds; t.users += 1;
+            if (r.online) t.online_now += 1;
+            return t;
+        }, { logins: 0, active_seconds: 0, users: 0, online_now: 0 });
+        res.json({ users, totals });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// --- A.3  Per-day buckets for the calendar colouring ----------------
+app.get('/api/admin/activity/days/:instId', async (req, res) => {
+    const instId = activityGuard(req, res); if (!instId) return;
+    const { from, to } = req.query;
+    try {
+        const scS = activityScope(req.query, 's.user_id');
+        const [sdays] = await db.execute(
+            `SELECT DATE(CONVERT_TZ(s.started_at, '+00:00', '${IST}')) AS d,
+                    COUNT(*) AS logins,
+                    COALESCE(SUM(TIMESTAMPDIFF(SECOND, s.started_at, COALESCE(s.ended_at, s.last_seen))), 0) AS secs
+               FROM user_sessions s JOIN users u ON u.id = s.user_id
+              WHERE s.institutionId = ?
+                AND DATE(CONVERT_TZ(s.started_at, '+00:00', '${IST}')) BETWEEN ? AND ?
+                ${scS.clause}
+              GROUP BY d`,
+            [instId, from, to, ...scS.params]
+        );
+        const scA = activityScope(req.query, 'a.user_id');
+        const [adays] = await db.execute(
+            `SELECT DATE(CONVERT_TZ(a.created_at, '+00:00', '${IST}')) AS d, COUNT(*) AS acts
+               FROM user_activity_log a JOIN users u ON u.id = a.user_id
+              WHERE a.institutionId = ?
+                AND DATE(CONVERT_TZ(a.created_at, '+00:00', '${IST}')) BETWEEN ? AND ?
+                ${scA.clause}
+              GROUP BY d`,
+            [instId, from, to, ...scA.params]
+        );
+        const map = {};
+        const key = (d) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10));
+        sdays.forEach(r => { const k = key(r.d); map[k] = { date: k, logins: Number(r.logins), seconds: Number(r.secs), activities: 0 }; });
+        adays.forEach(r => { const k = key(r.d); (map[k] = map[k] || { date: k, logins: 0, seconds: 0, activities: 0 }).activities = Number(r.acts); });
+        res.json(Object.values(map));
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// --- A.4  One day's detail: sessions + action feed ------------------
+app.get('/api/admin/activity/day/:instId', async (req, res) => {
+    const instId = activityGuard(req, res); if (!instId) return;
+    const { date } = req.query;
+    try {
+        const scS = activityScope(req.query, 's.user_id');
+        const [sessions] = await db.execute(
+            `SELECT s.id, s.user_id, u.name AS user_name, u.role, u.profile_pic,
+                    s.started_at, s.ended_at, s.last_seen, s.end_reason, s.user_agent,
+                    TIMESTAMPDIFF(SECOND, s.started_at, COALESCE(s.ended_at, s.last_seen)) AS active_seconds,
+                    (s.ended_at IS NULL AND s.last_seen > (NOW() - INTERVAL ${ACT_ONLINE_SECONDS} SECOND)) AS online
+               FROM user_sessions s JOIN users u ON u.id = s.user_id
+              WHERE s.institutionId = ?
+                AND DATE(CONVERT_TZ(s.started_at, '+00:00', '${IST}')) = ?
+                ${scS.clause}
+              ORDER BY s.started_at ASC`,
+            [instId, date, ...scS.params]
+        );
+        const scA = activityScope(req.query, 'a.user_id');
+        const [activities] = await db.execute(
+            `SELECT a.id, a.user_id, u.name AS user_name, u.role,
+                    a.verb, a.module, a.method, a.created_at
+               FROM user_activity_log a JOIN users u ON u.id = a.user_id
+              WHERE a.institutionId = ?
+                AND DATE(CONVERT_TZ(a.created_at, '+00:00', '${IST}')) = ?
+                ${scA.clause}
+              ORDER BY a.created_at ASC`,
+            [instId, date, ...scA.params]
+        );
+        res.json({
+            sessions: sessions.map(s => ({ ...s, online: Number(s.online) === 1, active_seconds: Number(s.active_seconds || 0) })),
+            activities
+        });
+    } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// --- A.5  Maintenance: close idle sessions + prune old data ---------
+async function activityMaintenance() {
+    try {
+        await db.execute(
+            `UPDATE user_sessions SET ended_at = last_seen, end_reason = 'idle'
+              WHERE ended_at IS NULL AND last_seen < (NOW() - INTERVAL ? MINUTE)`,
+            [ACT_IDLE_MINUTES]
+        );
+        await db.execute(`DELETE FROM user_activity_log WHERE created_at < (NOW() - INTERVAL ? DAY)`, [ACT_RETENTION_DAYS]);
+        await db.execute(`DELETE FROM user_sessions WHERE started_at < (NOW() - INTERVAL ? DAY)`, [ACT_RETENTION_DAYS]);
+    } catch (e) { console.warn('[activity maintenance]', e.message); }
+}
+setInterval(activityMaintenance, 5 * 60 * 1000);
+activityMaintenance();
 
 
 

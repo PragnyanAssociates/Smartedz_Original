@@ -43,6 +43,15 @@ apiClient.interceptors.request.use(
       if (token) {
         config.headers.Authorization = `Bearer ${token}`;
       }
+
+      // 3b. Tie these (group-chat) actions to the activity session too, so the
+      //     Super Admin's Activity Logs can attribute them to the right login.
+      try {
+        if (typeof localStorage !== "undefined") {
+          const sid = localStorage.getItem("smartedz_session_id");
+          if (sid) config.headers["X-Session-Id"] = sid;
+        }
+      } catch (_) {}
     } catch (err) {
       console.error("Error fetching token from storage:", err);
     }

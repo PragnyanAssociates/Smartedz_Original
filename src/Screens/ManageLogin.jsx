@@ -3,7 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { usePermissions } from './PermissionsContext';
 import {
   Users, ShieldCheck, Calendar, Layers, CircleArrowUp, CircleCheck, BookOpen,
-  Download, UserX, ListOrdered, HelpCircle, X, ShieldAlert, CreditCard
+  Download, UserX, ListOrdered, HelpCircle, X, ShieldAlert, CreditCard, Activity
 } from 'lucide-react';
 import { API_BASE_URL } from '../apiConfig';
 import UserTab        from './UserTab';
@@ -17,6 +17,7 @@ import Promotiontab   from './Promotiontab';
 import SubjectsTab    from './SubjectsTab';
 import DownloadsTab   from './DownloadsTab';
 import SubscriptionTab from './SubscriptionTab';
+import ActivityLogsTab from './ActivityLogsTab';
 
 const MODULE_NAME = 'Manage Logins';
 
@@ -53,6 +54,8 @@ export default function ManageLogin() {
   // Menu Order rewrites the sidebar for the whole school, so it's the
   // Super Admin's call alone — matching the backend's write check.
   const canOrderMenu = user?.role === 'Super Admin' || user?.role === 'Developer';
+  // Activity Logs is the Super Admin's window into their own school's users.
+  const canSeeActivity = user?.role === 'Super Admin' || user?.role === 'Developer';
 
   const fetchData = useCallback(async () => {
     if (!user?.institutionId) return;
@@ -76,7 +79,11 @@ export default function ManageLogin() {
       setActiveTab('users');
       try { sessionStorage.setItem(TAB_KEY, 'users'); } catch (_) {}
     }
-  }, [activeTab, canOrderMenu]);
+    if (activeTab === 'activity' && !canSeeActivity) {
+      setActiveTab('users');
+      try { sessionStorage.setItem(TAB_KEY, 'users'); } catch (_) {}
+    }
+  }, [activeTab, canOrderMenu, canSeeActivity]);
 
   const tabs = [
     { id: 'users',       label: 'Users',          icon: Users },
@@ -90,6 +97,7 @@ export default function ManageLogin() {
     { id: 'inactive',    label: 'Inactive',       icon: UserX },
     { id: 'downloads',   label: 'Downloads',      icon: Download },
     { id: 'subscription',label: 'Subscription',   icon: CreditCard },
+    ...(canSeeActivity ? [{ id: 'activity', label: 'Activity Logs', icon: Activity }] : []),
   ];
   const tabProps = { data, fetchData, user };
 
@@ -145,6 +153,7 @@ export default function ManageLogin() {
             {activeTab === 'promotion'   && <Promotiontab {...tabProps} />}
             {activeTab === 'subscription'&& <SubscriptionTab {...tabProps} />}
             {activeTab === 'downloads'   && <DownloadsTab {...tabProps} />}
+            {activeTab === 'activity'    && canSeeActivity && <ActivityLogsTab {...tabProps} />}
           </>
         )}
       </div>

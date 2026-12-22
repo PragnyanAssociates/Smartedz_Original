@@ -68,7 +68,7 @@ export default function LoginScreen() {
       });
       const data = await res.json();
       if (data.success) {
-        login(data.user, data.token);
+        login(data.user, data.token, data.session_id);
         navigate('/dashboard');
       } else {
         alert(data.message || 'Invalid Credentials');

@@ -36,6 +36,8 @@ function installFetchInterceptor() {
         {}
       );
       if (tok && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${tok}`);
+      const sid = localStorage.getItem('smartedz_session_id');
+      if (sid && !headers.has('X-Session-Id')) headers.set('X-Session-Id', sid);
       init = { ...init, headers };
     }
 
@@ -102,20 +104,36 @@ export function AuthProvider({ children }) {
   }, []);
 
   // -------- login / logout ---------------------------------------
-  const login = (newUser, newToken) => {
+  const login = (newUser, newToken, newSessionId) => {
     setUser(newUser);
     setToken(newToken);
     persistUser(newUser);
     localStorage.setItem('smartedz_token', newToken);
+    try {
+      if (newSessionId) localStorage.setItem('smartedz_session_id', String(newSessionId));
+      else localStorage.removeItem('smartedz_session_id');
+    } catch (_) { /* ignore */ }
   };
 
   const logout = () => {
+    // Record the EXACT logout time before we drop the token. keepalive lets
+    // this request finish even though we redirect away immediately. The fetch
+    // interceptor attaches the token + X-Session-Id automatically.
+    try {
+      const sid = localStorage.getItem('smartedz_session_id');
+      fetch(`${API_BASE_URL}/presence/logout`, {
+        method: 'POST', keepalive: true,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ session_id: sid || null })
+      }).catch(() => {});
+    } catch (_) { /* best-effort */ }
     setUser(null);
     setToken(null);
     setInstitutions([]);
     setUsersList([]);
     localStorage.removeItem('smartedz_user');
     localStorage.removeItem('smartedz_token');
+    localStorage.removeItem('smartedz_session_id');
     window.location.href = '/login';
   };
 
