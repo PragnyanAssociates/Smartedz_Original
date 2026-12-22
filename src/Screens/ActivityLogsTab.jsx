@@ -3,25 +3,11 @@ import { API_BASE_URL } from '../apiConfig';
 import {
   Users as UsersIcon, Clock, LogIn, LogOut, Calendar as CalIcon,
   ChevronLeft, ChevronRight, ChevronDown, User, Loader2, Circle, Wifi, WifiOff,
-  ArrowLeft, UserX
+  ArrowLeft, UserX, X as XIcon
 } from 'lucide-react';
 
 // =====================================================================
 //  ActivityLogsTab  (Super-Admin only — one school)
-//
-//  OVERVIEW (all users / a role):
-//    • Role tabs across the top, like the Users screen.
-//    • Daily / Monthly / Custom filter.
-//    • Four slim cards: Online now · Offline · Logins · Time in app.
-//    • Two lists only: Online (in the app now) and Offline (not in the
-//      app — left, or never logged in). Click a person -> their screen.
-//
-//  ONE PERSON:
-//    • Daily -> no calendar, just that day's sessions (latest on top),
-//      each showing login / logout / time + what they did.
-//    • Monthly / Custom -> calendar (green = active) + day-by-day list.
-//    • Actions are attached to a session by TIME, so a create/edit/delete
-//      always shows even if its session tag was missing.
 // =====================================================================
 
 // ---- date helpers (IST-aware) --------------------------------------
@@ -33,7 +19,6 @@ const istToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 const WD = ['SU','MO','TU','WE','TH','FR','SA'];
 
-// Railway stores UTC with no zone marker -> tag 'Z', render in IST.
 const toIST = (val) => {
   if (!val) return null;
   let s = String(val).trim();
@@ -81,15 +66,78 @@ const verbColor = (verb) => {
   return 'bg-zinc-100 text-zinc-600 ring-zinc-300';
 };
 
+// Module names from a request path — mirrors the backend. Computing on
+// the client means even rows logged before the backend label fix show
+// the right module (and the record id), straight from the path.
+const MODULE_LABELS = {
+  'homework': 'Homework', 'exams': 'Online Exams', 'exam-schedules': 'Exam Schedules',
+  'study-materials': 'Study Materials', 'labs': 'Digital Labs', 'online-classes': 'Online Classes',
+  'ptm': 'PTM', 'meals': 'Food', 'gallery': 'Gallery', 'transport': 'Transport',
+  'users': 'Users', 'subjects': 'Subjects', 'classes': 'Classes', 'roles': 'Roles',
+  'permissions': 'Permissions', 'attendance': 'Attendance', 'timetable': 'Timetable',
+  'fee': 'Fees', 'fees': 'Fees', 'expenses': 'Daily Expenses', 'inventory': 'Inventory',
+  'assets': 'Inventory & Assets', 'library': 'Library', 'admissions': 'Admissions',
+  'syllabus': 'Syllabus', 'groups': 'Group Chat', 'notifications': 'Notifications',
+  'support': 'Support', 'reports': 'Reports', 'performance': 'Performance',
+  'academic-years': 'Academics', 'promotion': 'Promotion', 'alumni': 'Alumni',
+  'attempts': 'Online Exams', 'smarty': 'Smarty', 'profile': 'Profile',
+  'login': 'Auth', 'presence': 'Auth'
+};
+// -> { verb, module, target }  e.g. { 'Updated', 'Users', '#50' }
+function activityLabel(a) {
+  const method = a.method || '';
+  const verb = a.verb || (method === 'POST' ? 'Created'
+    : (method === 'PUT' || method === 'PATCH') ? 'Updated'
+    : method === 'DELETE' ? 'Deleted' : (method || 'Action'));
+  const rest = String(a.path || '')
+    .replace(/^\/?api\//, '')
+    .replace(/^\/?admin\//, '')
+    .replace(/^\/+/, '');
+  const segs = rest.split('?')[0].split('/').filter(Boolean);
+  const seg = (segs[0] || '').toLowerCase();
+  const module = MODULE_LABELS[seg] || a.module ||
+    (seg ? seg.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase()) : 'App');
+  const idSeg = segs.slice(1).find(s => /^\d+$/.test(s));
+  return { verb, module, target: idSeg ? `#${idSeg}` : '' };
+}
+
+// Role-specific identity line: student -> class/section/roll,
+// teacher -> subjects, everyone else -> (nothing; role is shown already).
+function userDetailLine(fullUser, role, maps) {
+  if (!fullUser) return '';
+  const r = (role || '').toLowerCase();
+  if (r === 'student') {
+    const c = maps.classesById[fullUser.class_id];
+    const cls = c ? `${c.className}${c.section ? ' - ' + c.section : ''}` : (fullUser.section || '');
+    const parts = [];
+    if (cls) parts.push(cls);
+    if (fullUser.roll_no) parts.push(`Roll ${fullUser.roll_no}`);
+    return parts.join(' · ');
+  }
+  if (r.includes('teacher')) {
+    const ids = maps.teacherSubjects[fullUser.id] || maps.teacherSubjects[String(fullUser.id)] || [];
+    const names = ids.map(id => maps.subjectsById[id] && maps.subjectsById[id].name).filter(Boolean);
+    return names.join(', ');
+  }
+  return '';
+}
+function buildMaps(data) {
+  const classesById = {}; (data.classes || []).forEach(c => { classesById[c.id] = c; });
+  const subjectsById = {}; (data.subjects || []).forEach(s => { subjectsById[s.id] = s; });
+  const usersById = {}; (data.users || []).forEach(u => { usersById[String(u.id)] = u; });
+  return { classesById, subjectsById, usersById, teacherSubjects: data.teacherSubjects || {} };
+}
+
 const EMPTY_TOTALS = { logins: 0, active_seconds: 0, users: 0, online_now: 0 };
 
 // ---- shared bits ----------------------------------------------------
-function Avatar({ pic, size = 'size-9' }) {
-  return (
-    <div className={`${size} rounded-full bg-zinc-100 ring-1 ring-black/5 overflow-hidden shrink-0 flex items-center justify-center text-zinc-400`}>
-      {pic ? <img src={pic} alt="" className="size-full object-cover" /> : <User className="size-4" />}
-    </div>
-  );
+function Avatar({ pic, size = 'size-9', onClick }) {
+  const cls = `${size} rounded-full bg-zinc-100 ring-1 ring-black/5 overflow-hidden shrink-0 flex items-center justify-center text-zinc-400`;
+  const inner = pic ? <img src={pic} alt="" className="size-full object-cover" /> : <User className="size-4" />;
+  if (onClick && pic) {
+    return <button type="button" onClick={onClick} title="Click to enlarge" className={`${cls} cursor-zoom-in hover:ring-primary/40 transition`}>{inner}</button>;
+  }
+  return <div className={cls}>{inner}</div>;
 }
 function OnlineDot() {
   return (
@@ -98,8 +146,20 @@ function OnlineDot() {
     </span>
   );
 }
+// Full-screen image viewer.
+function Lightbox({ src, name, onClose }) {
+  if (!src) return null;
+  return (
+    <div className="fixed inset-0 z-[80] bg-black/75 flex items-center justify-center p-4 sm:p-8" onClick={onClose}>
+      <button onClick={onClose} className="absolute top-4 right-4 text-white/80 hover:text-white"><XIcon className="size-7" /></button>
+      <figure className="flex flex-col items-center gap-3" onClick={e => e.stopPropagation()}>
+        <img src={src} alt={name || ''} className="max-h-[82vh] max-w-[92vw] rounded-xl ring-4 ring-white/15 object-contain" />
+        {name && <figcaption className="text-white/90 text-sm font-medium">{name}</figcaption>}
+      </figure>
+    </div>
+  );
+}
 
-// Slim stat card: icon on the left, number + label on the right.
 function Card({ icon: Icon, tone, label, value }) {
   const tones = {
     emerald: 'bg-emerald-50 text-emerald-600 ring-emerald-600/20',
@@ -120,7 +180,6 @@ function Card({ icon: Icon, tone, label, value }) {
   );
 }
 
-// Daily / Monthly / Custom switch + its date control.
 function PeriodControls({ period, setPeriod, selectedDate, setSelectedDate,
                           calYear, calMonth, stepMonth, customFrom, setCustomFrom,
                           customTo, setCustomTo }) {
@@ -134,7 +193,6 @@ function PeriodControls({ period, setPeriod, selectedDate, setSelectedDate,
             }`}>{lbl}</button>
         ))}
       </div>
-
       {period === 'daily' && (
         <input type="date" value={selectedDate} onChange={e => setSelectedDate(e.target.value)}
           className="h-9 bg-white border border-zinc-200 rounded-md px-3 text-sm shadow-sm outline-none focus:ring-2 focus:ring-primary/20" />
@@ -159,8 +217,7 @@ function PeriodControls({ period, setPeriod, selectedDate, setSelectedDate,
   );
 }
 
-// A session row + its actions (newest first). `openForced` keeps it open
-// (daily view); otherwise it is collapsible.
+// A session row + its actions (newest first).
 function SessionRow({ s, acts, openForced, open, onToggle }) {
   const show = openForced || open;
   return (
@@ -185,13 +242,18 @@ function SessionRow({ s, acts, openForced, open, onToggle }) {
             <p className="px-4 py-3 text-center text-[11px] text-zinc-400 italic">No create / edit / delete actions in this session.</p>
           ) : (
             <div className="divide-y divide-zinc-100">
-              {acts.map(a => (
-                <div key={a.id} className="px-4 py-2 flex items-center gap-3">
-                  <span className="text-[11px] text-zinc-400 tabular-nums w-16 shrink-0">{fmtTime(a.created_at)}</span>
-                  <span className={`text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded ring-1 ${verbColor(a.verb)} shrink-0`}>{a.verb}</span>
-                  <span className="text-[13px] text-zinc-700 font-medium truncate">{a.module}</span>
-                </div>
-              ))}
+              {acts.map(a => {
+                const { verb, module, target } = activityLabel(a);
+                return (
+                  <div key={a.id} className="px-4 py-2 flex items-center gap-3">
+                    <span className="text-[11px] text-zinc-400 tabular-nums w-16 shrink-0">{fmtTime(a.created_at)}</span>
+                    <span className={`text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded ring-1 ${verbColor(verb)} shrink-0`}>{verb}</span>
+                    <span className="text-[13px] text-zinc-700 font-medium truncate">
+                      {module}{target && <span className="text-zinc-400 font-normal"> · {target}</span>}
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           )}
         </div>
@@ -200,7 +262,6 @@ function SessionRow({ s, acts, openForced, open, onToggle }) {
   );
 }
 
-// One day's card: header (date · N logins · time) + its sessions.
 function DayCard({ group, sessionActs, openForced, openSess, setOpenSess }) {
   const sessions = [...group.sessions].sort((a, b) => (msOf(b.started_at) || 0) - (msOf(a.started_at) || 0));
   return (
@@ -233,6 +294,8 @@ export default function ActivityLogsTab({ data, user }) {
     [data.users]
   );
   const roles = useMemo(() => (data.roles || []).map(r => r.role_name), [data.roles]);
+  const maps = useMemo(() => buildMaps(data), [data]);
+  const detailOf = (u) => userDetailLine(maps.usersById[String(u.user_id ?? u.id)], u.role, maps);
 
   const roleTabs = useMemo(() => {
     const tabs = [{ key: 'all', label: 'All', count: activeUsers.length }];
@@ -255,7 +318,7 @@ export default function ActivityLogsTab({ data, user }) {
   };
 
   const [person, setPerson] = useState(null);
-  const [listTab, setListTab] = useState('online');  // online | offline
+  const [listTab, setListTab] = useState('online');
 
   const range = useMemo(() => {
     if (period === 'daily')   return { from: selectedDate, to: selectedDate };
@@ -294,8 +357,6 @@ export default function ActivityLogsTab({ data, user }) {
   const onlineList = useMemo(() => summary.users.filter(u => u.online), [summary.users]);
   const onlineIds = useMemo(() => new Set(onlineList.map(u => String(u.user_id))), [onlineList]);
 
-  // Offline = everyone in scope who is NOT online now (left earlier, or
-  // never logged in). Those who left most recently come first.
   const offlineList = useMemo(() => {
     const rows = scopedActive
       .filter(u => !onlineIds.has(String(u.id)))
@@ -318,7 +379,7 @@ export default function ActivityLogsTab({ data, user }) {
   const offlineCount = offlineList.length;
 
   if (person) {
-    return <PersonActivity instId={instId} person={person} onBack={() => setPerson(null)} />;
+    return <PersonActivity instId={instId} person={person} data={data} onBack={() => setPerson(null)} />;
   }
 
   const openPerson = (u) => setPerson({ id: u.user_id ?? u.id, name: u.name, role: u.role, profile_pic: u.profile_pic });
@@ -332,9 +393,18 @@ export default function ActivityLogsTab({ data, user }) {
     { key: 'offline', label: 'Offline', count: offlineCount }
   ];
 
+  const RoleBit = ({ u }) => {
+    const detail = detailOf(u);
+    return (
+      <>
+        <span className="text-[10px] text-zinc-400 shrink-0">{u.role}</span>
+        {detail && <span className="text-[10px] text-zinc-400 shrink-0 truncate">· {detail}</span>}
+      </>
+    );
+  };
+
   return (
     <div className="space-y-4">
-      {/* Role tabs */}
       <div className="flex items-center gap-1.5 overflow-x-auto custom-scrollbar pb-1">
         {roleTabs.map(rt => (
           <button key={rt.key} onClick={() => setRoleTab(rt.key)}
@@ -347,13 +417,11 @@ export default function ActivityLogsTab({ data, user }) {
         ))}
       </div>
 
-      {/* Period + range label */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <PeriodControls {...{ period, setPeriod, selectedDate, setSelectedDate, calYear, calMonth, stepMonth, customFrom, setCustomFrom, customTo, setCustomTo }} />
         <span className="text-[11px] text-zinc-400 self-start lg:self-auto">{rangeLabel}</span>
       </div>
 
-      {/* Slim cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
         <Card icon={Wifi} tone="emerald" label="Online now" value={loading ? '—' : t.online_now} />
         <Card icon={WifiOff} tone="zinc" label="Offline" value={loading ? '—' : offlineCount} />
@@ -361,7 +429,6 @@ export default function ActivityLogsTab({ data, user }) {
         <Card icon={Clock} tone="amber" label="Time in app" value={loading ? '—' : fmtDur(t.active_seconds)} />
       </div>
 
-      {/* Online / Offline lists */}
       <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-hidden">
         <div className="flex items-center gap-1 px-2 pt-2 border-b border-zinc-100">
           {listTabs.map(lt => (
@@ -386,9 +453,9 @@ export default function ActivityLogsTab({ data, user }) {
                   className="w-full text-left px-4 py-3 flex items-center gap-3 hover:bg-zinc-50/60 transition-colors">
                   <Avatar pic={u.profile_pic} />
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-semibold text-zinc-900 truncate">{u.name}</span>
-                      <span className="text-[10px] text-zinc-400 shrink-0">{u.role}</span>
+                      <RoleBit u={u} />
                       <OnlineDot />
                     </div>
                     <div className="text-[11px] text-zinc-500 mt-0.5 flex flex-wrap items-center gap-x-2">
@@ -414,9 +481,9 @@ export default function ActivityLogsTab({ data, user }) {
                   className="w-full text-left px-4 py-3 flex items-center gap-3 hover:bg-zinc-50/60 transition-colors">
                   <Avatar pic={u.profile_pic} size="size-8" />
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-semibold text-zinc-900 truncate">{u.name}</span>
-                      <span className="text-[10px] text-zinc-400 shrink-0">{u.role}</span>
+                      <RoleBit u={u} />
                     </div>
                     <div className="text-[11px] text-zinc-500 mt-0.5">
                       {u.hadSession ? (
@@ -442,7 +509,7 @@ export default function ActivityLogsTab({ data, user }) {
 // =====================================================================
 //  PersonActivity — one person, drill-in
 // =====================================================================
-function PersonActivity({ instId, person, onBack }) {
+function PersonActivity({ instId, person, data, onBack }) {
   const today = istToday();
   const [period, setPeriod] = useState('daily');
   const [selectedDate, setSelectedDate] = useState(today);
@@ -450,11 +517,15 @@ function PersonActivity({ instId, person, onBack }) {
   const [calMonth, setCalMonth] = useState(Number(today.slice(5, 7)) - 1);
   const [customFrom, setCustomFrom] = useState(today);
   const [customTo, setCustomTo]     = useState(today);
+  const [zoom, setZoom] = useState(false);
   const stepMonth = (dir) => {
     let m = calMonth + dir, y = calYear;
     if (m < 0) { m = 11; y -= 1; } if (m > 11) { m = 0; y += 1; }
     setCalMonth(m); setCalYear(y);
   };
+
+  const maps = useMemo(() => buildMaps(data || {}), [data]);
+  const detail = useMemo(() => userDetailLine(maps.usersById[String(person.id)], person.role, maps), [maps, person]);
 
   const uqs = `&user_id=${person.id}`;
   const range = useMemo(() => {
@@ -464,7 +535,7 @@ function PersonActivity({ instId, person, onBack }) {
   }, [period, selectedDate, calYear, calMonth, customFrom, customTo]);
 
   const [totals, setTotals] = useState(EMPTY_TOTALS);
-  const [detail, setDetail] = useState({ sessions: [], activities: [] });
+  const [data2, setData2] = useState({ sessions: [], activities: [] });
   const [dayMap, setDayMap] = useState({});
   const [loading, setLoading] = useState(false);
   const [openSess, setOpenSess] = useState(null);
@@ -478,7 +549,6 @@ function PersonActivity({ instId, person, onBack }) {
     return () => { alive = false; };
   }, [instId, range.from, range.to, uqs]);
 
-  // Calendar colouring — only needed for monthly / custom.
   useEffect(() => {
     if (!instId || period === 'daily') return; let alive = true;
     const from = ymd(calYear, calMonth, 1), to = ymd(calYear, calMonth, daysInMonth(calYear, calMonth));
@@ -493,33 +563,28 @@ function PersonActivity({ instId, person, onBack }) {
     if (!instId) return; let alive = true; setLoading(true); setOpenSess(null);
     fetch(`${API_BASE_URL}/admin/activity/day/${instId}?from=${range.from}&to=${range.to}${uqs}`)
       .then(r => r.json())
-      .then(d => { if (alive) setDetail(d && d.sessions ? d : { sessions: [], activities: [] }); })
+      .then(d => { if (alive) setData2(d && d.sessions ? d : { sessions: [], activities: [] }); })
       .catch(() => {})
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [instId, range.from, range.to, uqs]);
 
-  // Group sessions by IST day (most recent day first).
   const dayGroups = useMemo(() => {
     const groups = {};
-    detail.sessions.forEach(s => {
+    data2.sessions.forEach(s => {
       const iso = istDayOf(s.started_at); if (!iso) return;
       (groups[iso] = groups[iso] || { date: iso, sessions: [], seconds: 0 });
       groups[iso].sessions.push(s);
       groups[iso].seconds += Number(s.active_seconds || 0);
     });
     return Object.values(groups).sort((a, b) => b.date.localeCompare(a.date));
-  }, [detail.sessions]);
+  }, [data2.sessions]);
 
-  // Attach each action to a session — first by session id, else by the
-  // session whose login->logout window contains the action's time. This
-  // is why a create/edit/delete always surfaces, even if its session tag
-  // was missing. Each session's actions are newest-first.
   const sessionActs = useMemo(() => {
     const byDay = {};
-    detail.sessions.forEach(s => { const d = istDayOf(s.started_at); if (d) (byDay[d] = byDay[d] || []).push(s); });
+    data2.sessions.forEach(s => { const d = istDayOf(s.started_at); if (d) (byDay[d] = byDay[d] || []).push(s); });
     const out = {};
-    detail.activities.forEach(a => {
+    data2.activities.forEach(a => {
       const d = istDayOf(a.created_at); if (!d) return;
       const sessions = byDay[d] || [];
       let target = sessions.find(s => String(s.id) === String(a.session_id));
@@ -532,18 +597,17 @@ function PersonActivity({ instId, person, onBack }) {
         });
         target = inWindow.sort((x, y) => (msOf(y.started_at) || 0) - (msOf(x.started_at) || 0))[0];
       }
-      if (!target) target = sessions[sessions.length - 1];   // last resort: the day's last session
+      if (!target) target = sessions[sessions.length - 1];
       if (target) (out[target.id] = out[target.id] || []).push(a);
     });
     Object.values(out).forEach(arr => arr.sort((x, y) => (msOf(y.created_at) || 0) - (msOf(x.created_at) || 0)));
     return out;
-  }, [detail]);
+  }, [data2]);
 
   const daysActive = dayGroups.length;
   const isOnline = Number(totals.online_now) > 0;
   const pickDay = (iso) => { setSelectedDate(iso); setPeriod('daily'); };
 
-  // calendar grid (monthly / custom only)
   const leading = firstWeekday(calYear, calMonth);
   const total = daysInMonth(calYear, calMonth);
   const cells = [];
@@ -617,17 +681,16 @@ function PersonActivity({ instId, person, onBack }) {
       </button>
 
       <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm px-4 py-3 flex items-center gap-3">
-        <Avatar pic={person.profile_pic} size="size-11" />
+        <Avatar pic={person.profile_pic} size="size-11" onClick={() => setZoom(true)} />
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <h2 className="text-base font-semibold text-zinc-900 truncate">{person.name}</h2>
             {isOnline ? <OnlineDot /> : <span className="text-[11px] text-zinc-400">offline</span>}
           </div>
-          <p className="text-xs text-zinc-500">{person.role}</p>
+          <p className="text-xs text-zinc-500">{person.role}{detail ? ` · ${detail}` : ''}</p>
         </div>
       </div>
 
-      {/* Slim cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
         <Card icon={LogIn} tone="primary" label="Logins" value={totals.logins} />
         <Card icon={Clock} tone="amber" label="Time in app" value={fmtDur(totals.active_seconds)} />
@@ -645,6 +708,8 @@ function PersonActivity({ instId, person, onBack }) {
           <div className="lg:col-span-7">{DayList}</div>
         </div>
       )}
+
+      {zoom && <Lightbox src={person.profile_pic} name={person.name} onClose={() => setZoom(false)} />}
     </div>
   );
 }

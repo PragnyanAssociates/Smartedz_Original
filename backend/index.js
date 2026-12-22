@@ -25561,7 +25561,7 @@ app.get('/api/admin/activity/day/:instId', async (req, res) => {
         const aDateParams = useRange ? [from, to] : [date];
         const [activities] = await db.execute(
             `SELECT a.id, a.user_id, a.session_id, u.name AS user_name, u.role,
-                    a.verb, a.module, a.method, a.created_at
+                    a.verb, a.module, a.method, a.path, a.created_at
                FROM user_activity_log a JOIN users u ON u.id = a.user_id
               WHERE a.institutionId = ?
                 AND ${aWhere}
