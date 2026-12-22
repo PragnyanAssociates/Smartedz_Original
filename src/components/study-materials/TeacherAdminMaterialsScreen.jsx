@@ -655,7 +655,7 @@ const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects, d
     description: isEditMode ? material.description : "",
     subject_id: isEditMode ? material.subject_id || "" : "",
     class_id: isEditMode ? material.class_id : "",
-    teacher_id: isEditMode ? material.teacher_id || "" : "",
+    teacher_id: isEditMode ? (material.teacher_id ? String(material.teacher_id) : 'none') : "",
     material_type: isEditMode ? material.material_type : "Notes",
     external_link: isEditMode ? material.external_link || "" : ""
   });
@@ -678,7 +678,7 @@ const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects, d
     const base = dbTeachers || [];
     const sid = parseInt(formData.subject_id, 10);
     let list = !formData.subject_id ? base : base.filter(t => (teacherSubjects?.[t.id] || []).includes(sid));
-    if (formData.teacher_id && !list.some(t => String(t.id) === String(formData.teacher_id))) {
+    if (formData.teacher_id && formData.teacher_id !== 'none' && !list.some(t => String(t.id) === String(formData.teacher_id))) {
       const assigned = base.find(t => String(t.id) === String(formData.teacher_id));
       if (assigned) list = [assigned, ...list];
     }
@@ -713,7 +713,7 @@ const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects, d
 
   const handleSave = async (e) => {
     e.preventDefault();
-    if (!formData.title || !formData.class_id || !formData.subject_id) return alert("Title, Class and Subject are required.");
+    if (!formData.title || !formData.class_id || !formData.subject_id || !formData.teacher_id) return alert("Title, Class, Subject and Teacher are required.");
     setIsSaving(true);
     try {
         const url = isEditMode ? `${API_BASE_URL}/admin/study-materials/${material.id}` : `${API_BASE_URL}/admin/study-materials`;
@@ -724,6 +724,7 @@ const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects, d
                 institutionId: user.institutionId,
                 uploaded_by: user.id,
                 ...formData,
+                teacher_id: formData.teacher_id === 'none' ? '' : formData.teacher_id,
                 files
             })
         });
@@ -776,7 +777,7 @@ const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects, d
                       const sid = e.target.value;
                       setFormData(prev => {
                         const next = { ...prev, subject_id: sid };
-                        if (prev.teacher_id && sid && !(teacherSubjects?.[parseInt(prev.teacher_id, 10)] || []).includes(parseInt(sid, 10))) {
+                        if (prev.teacher_id && prev.teacher_id !== 'none' && sid && !(teacherSubjects?.[parseInt(prev.teacher_id, 10)] || []).includes(parseInt(sid, 10))) {
                           next.teacher_id = '';   // chosen teacher doesn't teach the new subject
                         }
                         return next;
@@ -795,8 +796,9 @@ const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects, d
               <div className="space-y-1.5">
                 <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider flex items-center gap-1">Teacher <span className="text-red-500">*</span></label>
                 <div className="relative">
-                  <select value={formData.teacher_id} onChange={e => setFormData({...formData, teacher_id: e.target.value})} className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
-                    <option value="">No Teacher</option>
+                  <select value={formData.teacher_id} onChange={e => setFormData({...formData, teacher_id: e.target.value})} className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors" required>
+                    <option value="" disabled>Select Teacher</option>
+                    <option value="none">No Teacher</option>
                     {teacherOptions.map(t => (
                       <option key={t.id} value={t.id}>{t.name}</option>
                     ))}

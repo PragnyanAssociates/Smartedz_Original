@@ -85,9 +85,11 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
   // List filters (client-side, over the already-loaded classes). '' = All.
   const [classFilter, setClassFilter]     = useState('');
   const [subjectFilter, setSubjectFilter] = useState('');
+  const [teacherFilter, setTeacherFilter] = useState('');
   const [dbClasses, setDbClasses] = useState([]);
   const [dbSubjects, setDbSubjects] = useState([]);
   const [teachers, setTeachers] = useState([]);
+  const [teacherSubjects, setTeacherSubjects] = useState({});
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -110,16 +112,20 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
     if (!user?.institutionId) return;
     setLoading(true);
     try {
-      const [clsRes, dbRes] = await Promise.all([
+      const [clsRes, dbRes, tsRes] = await Promise.all([
         fetch(`${API_BASE_URL}/admin/online-classes/${user.institutionId}?userId=${user.id}`),
-        fetch(`${API_BASE_URL}/admin/data/${user.institutionId}`)
+        fetch(`${API_BASE_URL}/admin/data/${user.institutionId}`),
+        fetch(`${API_BASE_URL}/admin/online-classes/teacher-subjects/${user.institutionId}`)
       ]);
       const clsData = await clsRes.json();
       const dbData = await dbRes.json();
+      let tsData = {};
+      try { tsData = await tsRes.json(); } catch (_) { tsData = {}; }
       setClassesList(Array.isArray(clsData) ? clsData : []);
       setDbClasses(dbData.classes || []);
       setDbSubjects(dbData.subjects || []);
       setTeachers((dbData.users || []).filter(u => (u.role || '').toLowerCase().includes('teacher')));
+      setTeacherSubjects(tsData && typeof tsData === 'object' && !Array.isArray(tsData) ? tsData : {});
     } catch (e) { console.error(e); }
     setLoading(false);
   }, [user]);
@@ -130,6 +136,7 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
     let list = classesList.filter(c => c.class_type === view);
     if (classFilter)   list = list.filter(c => String(c.class_id) === String(classFilter));
     if (subjectFilter) list = list.filter(c => String(c.subject_id) === String(subjectFilter));
+    if (teacherFilter) list = list.filter(c => String(c.teacher_id) === String(teacherFilter));
     if (query.trim()) {
       const q = query.toLowerCase();
       list = list.filter(c =>
@@ -140,9 +147,23 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
       );
     }
     return list;
-  }, [classesList, view, query, classFilter, subjectFilter]);
+  }, [classesList, view, query, classFilter, subjectFilter, teacherFilter]);
 
-  const hasActiveFilter = Boolean(query.trim() || classFilter || subjectFilter);
+  // Teachers narrowed to the chosen subject in the form — same rule as the
+  // Timetable: offered only if that subject is in their teaching assignments.
+  // No subject picked yet -> all teachers. An already-assigned teacher stays.
+  const formTeacherOptions = useMemo(() => {
+    const base = teachers || [];
+    const sid = parseInt(form.subject_id, 10);
+    let list = !form.subject_id ? base : base.filter(t => (teacherSubjects?.[t.id] || []).includes(sid));
+    if (form.teacher_id && form.teacher_id !== 'none' && !list.some(t => String(t.id) === String(form.teacher_id))) {
+      const assigned = base.find(t => String(t.id) === String(form.teacher_id));
+      if (assigned) list = [assigned, ...list];
+    }
+    return list;
+  }, [teachers, teacherSubjects, form.subject_id, form.teacher_id]);
+
+  const hasActiveFilter = Boolean(query.trim() || classFilter || subjectFilter || teacherFilter);
   const classLabel = (c) => `${c.className}${c.section ? ` - ${c.section}` : ''}`;
 
   const openCreate = () => {
@@ -164,7 +185,7 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
     const parts = parseDateTimeToParts(c.class_datetime);
     setForm({
       title: c.title, class_type: c.class_type, class_id: c.class_id ? String(c.class_id) : '',
-      subject_id: c.subject_id ? String(c.subject_id) : '', teacher_id: c.teacher_id ? String(c.teacher_id) : '',
+      subject_id: c.subject_id ? String(c.subject_id) : '', teacher_id: c.teacher_id ? String(c.teacher_id) : 'none',
       date: parts.date, time: parts.time, period: parts.period,
       meet_link: c.meet_link || '', topic: c.topic || '', description: c.description || ''
     });
@@ -198,7 +219,7 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
       const fd = new FormData();
       fd.append('institutionId', user.institutionId); fd.append('title', form.title);
       fd.append('class_type', form.class_type); if (form.class_id) fd.append('class_id', form.class_id);
-      fd.append('subject_id', form.subject_id); fd.append('teacher_id', form.teacher_id);
+      fd.append('subject_id', form.subject_id); fd.append('teacher_id', form.teacher_id === 'none' ? '' : form.teacher_id);
       fd.append('class_datetime', fullDateTime); if (form.topic) fd.append('topic', form.topic);
       if (form.description) fd.append('description', form.description); fd.append('created_by', user.id);
       if (form.class_type === 'live') { fd.append('meet_link', form.meet_link); }
@@ -280,6 +301,14 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
               className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
               <option value="">All Subjects</option>
               {dbSubjects.map(s => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
+            </select>
+            <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
+          <div className="relative w-full sm:w-40">
+            <select value={teacherFilter} onChange={e => setTeacherFilter(e.target.value)}
+              className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+              <option value="">All Teachers</option>
+              {(teachers || []).map(t => <option key={t.id} value={String(t.id)}>{t.name}</option>)}
             </select>
             <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
@@ -451,8 +480,16 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
                 <Field label="Class Title" required placeholder="e.g. Algebra Review" value={form.title} onChange={v => setForm({...form, title: v})} />
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
                   <Field label="Class Group" type="select" value={form.class_id} onChange={v => setForm({...form, class_id: v})} options={[ {value: '', label: 'All Classes'}, ...dbClasses.map(c => ({value: String(c.id), label: classLabel(c)})) ]} />
-                  <Field label="Subject" type="select" required value={form.subject_id} onChange={v => setForm({...form, subject_id: v})} options={[ {value: '', label: 'Select Subject'}, ...dbSubjects.map(s => ({value: String(s.id), label: s.name})) ]} />
-                  <Field label="Teacher" type="select" required value={form.teacher_id} onChange={v => setForm({...form, teacher_id: v})} options={[ {value: '', label: 'Select Teacher'}, ...teachers.map(t => ({value: String(t.id), label: t.name})) ]} />
+                  <Field label="Subject" type="select" required value={form.subject_id}
+                    onChange={v => setForm(prev => {
+                      const next = { ...prev, subject_id: v };
+                      if (prev.teacher_id && prev.teacher_id !== 'none' && v && !(teacherSubjects?.[parseInt(prev.teacher_id, 10)] || []).includes(parseInt(v, 10))) {
+                        next.teacher_id = '';
+                      }
+                      return next;
+                    })}
+                    options={[ {value: '', label: 'Select Subject'}, ...dbSubjects.map(s => ({value: String(s.id), label: s.name})) ]} />
+                  <Field label="Teacher" type="select" required value={form.teacher_id} onChange={v => setForm({...form, teacher_id: v})} options={[ {value: '', label: 'Select Teacher'}, {value: 'none', label: 'No Teacher'}, ...formTeacherOptions.map(t => ({value: String(t.id), label: t.name})) ]} />
                   <div className="space-y-1.5"><label className="text-[10px] font-semibold text-zinc-500 uppercase">Date & Time <span className="text-red-500">*</span></label>
                     <div className="flex flex-col gap-2"><input type="date" value={form.date} required onChange={e => setForm({ ...form, date: e.target.value })} className="h-9 w-full bg-white border border-zinc-200 rounded-md px-3 text-sm" />
                       <div className="flex items-center gap-2"><input type="text" value={form.time} placeholder="09:00" required onChange={e => setForm({ ...form, time: e.target.value })} className="h-9 w-full bg-white border border-zinc-200 rounded-md px-3 text-sm text-center tabular-nums" />

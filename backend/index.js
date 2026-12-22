@@ -9190,6 +9190,31 @@ app.get('/api/admin/online-classes/student/:studentId', async (req, res) => {
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
+// --- 22.2b Teacher -> Subjects map (for the Schedule Class form) ---
+//   When a subject is chosen, the teacher dropdown is narrowed to teachers
+//   who actually teach that subject (their teaching assignments, set when
+//   the teacher user is created). Returned as { teacher_id: [subject_id,...] }.
+//   Unknown schema -> {} so the form simply shows all teachers.
+app.get('/api/admin/online-classes/teacher-subjects/:instId', async (req, res) => {
+    const instId = req.auth.role === 'Developer' ? req.params.instId : req.auth.institutionId;
+    try {
+        const [rows] = await db.execute(`
+            SELECT ts.teacher_id, ts.subject_id
+              FROM teacher_subjects ts
+              JOIN users u ON u.id = ts.teacher_id
+             WHERE u.institutionId = ?
+        `, [instId]);
+        const map = {};
+        (Array.isArray(rows) ? rows : []).forEach(r => {
+            (map[r.teacher_id] = map[r.teacher_id] || []).push(Number(r.subject_id));
+        });
+        res.json(map);
+    } catch (err) {
+        console.warn('[oc teacher-subjects]', err.message);
+        res.json({});
+    }
+});
+
 // --- 22.3 Stream Video Bytes from DB ---
 app.get('/api/admin/online-classes/video/:id', async (req, res) => {
     try {
@@ -9237,7 +9262,7 @@ app.post('/api/admin/online-classes', memoryUpload.single('videoFile'), async (r
                (institutionId, title, class_type, class_id, subject_id, teacher_id, class_datetime, meet_link, video_data, mime_type, topic, description, created_by)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
-                institutionId, title, class_type, class_id || null, subject_id, teacher_id,
+                institutionId, title, class_type, class_id || null, subject_id, teacher_id || null,
                 class_datetime, meet_link || null, req.file ? req.file.buffer : null,
                 req.file ? req.file.mimetype : null, topic || null, description || null, created_by
             ]
@@ -9270,7 +9295,7 @@ app.put('/api/admin/online-classes/:id', memoryUpload.single('videoFile'), async
         }
 
         let sql = `UPDATE online_classes SET title=?, class_type=?, class_id=?, subject_id=?, teacher_id=?, class_datetime=?, meet_link=?, topic=?, description=?`;
-        let params = [title, class_type, class_id || null, subject_id, teacher_id, class_datetime, meet_link || null, topic || null, description || null];
+        let params = [title, class_type, class_id || null, subject_id, teacher_id || null, class_datetime, meet_link || null, topic || null, description || null];
 
         if (req.file) {
             sql += `, video_data=?, mime_type=?`;

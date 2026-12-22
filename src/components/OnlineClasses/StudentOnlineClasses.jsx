@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { API_BASE_URL } from '../../apiConfig';
-import { Video, PlayCircle, Search, X, Loader2, RefreshCw, Clock, LayoutGrid, List } from 'lucide-react';
+import { Video, PlayCircle, Search, X, Loader2, RefreshCw, Clock, LayoutGrid, List, ChevronDown } from 'lucide-react';
 
 // Render a UTC datetime (Railway stores UTC) as IST for display. Handles
 // both bare "YYYY-MM-DD HH:MM:SS" strings and ISO strings / Date objects.
@@ -27,6 +27,7 @@ export default function StudentOnlineClasses() {
   const [classesList, setClassesList] = useState([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
+  const [teacherFilter, setTeacherFilter] = useState('');
   const [view, setView] = useState('live'); 
 
   // Card is the default layout; the choice is remembered per browser.
@@ -49,8 +50,16 @@ export default function StudentOnlineClasses() {
 
   useEffect(() => { loadData(); }, [loadData]);
 
+  // Teacher filter options: only teachers who actually have classes here.
+  const teacherOptions = useMemo(() => {
+    const map = new Map();
+    classesList.forEach(c => { if (c.teacher_id && c.teacher_name) map.set(String(c.teacher_id), c.teacher_name); });
+    return Array.from(map, ([id, name]) => ({ id, name }));
+  }, [classesList]);
+
   const filtered = useMemo(() => {
     let list = classesList.filter(c => c.class_type === view);
+    if (teacherFilter) list = list.filter(c => String(c.teacher_id) === String(teacherFilter));
     if (query.trim()) {
       const q = query.toLowerCase();
       list = list.filter(c => 
@@ -61,7 +70,7 @@ export default function StudentOnlineClasses() {
       );
     }
     return list;
-  }, [classesList, view, query]);
+  }, [classesList, view, query, teacherFilter]);
 
   const handleJoinOrWatch = (c) => {
     if (c.class_type === 'live' && c.meet_link) {
@@ -115,6 +124,17 @@ export default function StudentOnlineClasses() {
           )}
         </div>
 
+        {teacherOptions.length > 0 && (
+          <div className="relative w-full sm:w-52 shrink-0">
+            <select value={teacherFilter} onChange={e => setTeacherFilter(e.target.value)}
+              className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+              <option value="">All Teachers</option>
+              {teacherOptions.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+            <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
+        )}
+
         <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
           {/* Card / List view toggle — card is the default */}
           <div className="flex items-center gap-1 bg-zinc-100/80 p-1 rounded-md shrink-0">
@@ -147,7 +167,7 @@ export default function StudentOnlineClasses() {
         ) : filtered.length === 0 ? (
           <div className="bg-white p-12 rounded-lg ring-1 ring-black/5 border-dashed text-center flex flex-col items-center">
             <Video className="size-10 text-zinc-300 mb-3" />
-            <p className="text-zinc-500 text-sm font-medium">No {view} classes scheduled for you.</p>
+            <p className="text-zinc-500 text-sm font-medium">{(query.trim() || teacherFilter) ? 'No classes match your filters.' : `No ${view} classes scheduled for you.`}</p>
           </div>
         ) : layout === 'card' ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
