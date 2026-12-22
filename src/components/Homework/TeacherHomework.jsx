@@ -102,6 +102,7 @@ function AssignmentList({ user, canManage, onOpenSubmissions }) {
   // '' = All. Subject options narrow to the chosen class.
   const [classFilter, setClassFilter]     = useState('');
   const [subjectFilter, setSubjectFilter] = useState('');
+  const [teacherFilter, setTeacherFilter] = useState('');
 
   // form data for the create/edit modal
   const [modalOpen, setModalOpen] = useState(false);
@@ -150,6 +151,26 @@ function AssignmentList({ user, canManage, onOpenSubmissions }) {
   }, [user]);
 
   useEffect(() => { loadFormData(); }, [loadFormData]);
+
+  // Teachers narrowed to the chosen subject — a teacher is offered only if
+  // that subject is in their teaching assignments. No subject yet -> all
+  // teachers. An already-assigned teacher stays in the list (edit case).
+  const teacherOptions = useMemo(() => {
+    const base = teachers || [];
+    const sid = parseInt(form.subject_id, 10);
+    let list = !form.subject_id ? base : base.filter(t => (teacherSubjects?.[t.id] || []).includes(sid));
+    if (form.teacher_id && form.teacher_id !== 'none' && !list.some(t => String(t.id) === String(form.teacher_id))) {
+      const assigned = base.find(t => String(t.id) === String(form.teacher_id));
+      if (assigned) list = [assigned, ...list];
+    }
+    return list;
+  }, [teachers, teacherSubjects, form.subject_id, form.teacher_id]);
+
+  const noTeacherForSubject = useMemo(() => {
+    if (!form.subject_id) return false;
+    const sid = parseInt(form.subject_id, 10);
+    return !(teachers || []).some(t => (teacherSubjects?.[t.id] || []).includes(sid));
+  }, [teachers, teacherSubjects, form.subject_id]);
 
   // Subjects available for the class chosen in the form.
   // A subject with no class links is treated as "all classes".
@@ -208,6 +229,7 @@ function AssignmentList({ user, canManage, onOpenSubmissions }) {
     let list = items;
     if (classFilter)   list = list.filter(it => String(it.class_id) === String(classFilter));
     if (subjectFilter) list = list.filter(it => String(it.subject_id) === String(subjectFilter));
+    if (teacherFilter) list = list.filter(it => String(it.teacher_id) === String(teacherFilter));
     if (query.trim()) {
       const q = query.toLowerCase();
       list = list.filter(it =>
@@ -216,9 +238,9 @@ function AssignmentList({ user, canManage, onOpenSubmissions }) {
         (it.subject_name || '').toLowerCase().includes(q));
     }
     return list;
-  }, [items, query, classFilter, subjectFilter]);
+  }, [items, query, classFilter, subjectFilter, teacherFilter]);
 
-  const hasActiveFilter = Boolean(query.trim() || classFilter || subjectFilter);
+  const hasActiveFilter = Boolean(query.trim() || classFilter || subjectFilter || teacherFilter);
 
   const classLabel = (c) => `${c.className}${c.section ? ' - ' + c.section : ''}`;
 
@@ -239,7 +261,7 @@ function AssignmentList({ user, canManage, onOpenSubmissions }) {
       homework_type: hw.homework_type || 'PDF',
       class_id: hw.class_id ? String(hw.class_id) : '',
       subject_id: hw.subject_id ? String(hw.subject_id) : '',
-      teacher_id: hw.teacher_id ? String(hw.teacher_id) : '',
+      teacher_id: hw.teacher_id ? String(hw.teacher_id) : 'none',
       due_date: isoDate(hw.due_date)
     });
     setQuestions(hw.questions && hw.questions.length ? hw.questions : ['']);
@@ -284,8 +306,8 @@ function AssignmentList({ user, canManage, onOpenSubmissions }) {
   // --- Save ------------------------------------------------------
   const handleSave = async (e) => {
     e.preventDefault();
-    if (!form.title.trim() || !form.class_id || !form.due_date) {
-      return alert('Title, Class and Due Date are required.');
+    if (!form.title.trim() || !form.class_id || !form.due_date || !form.teacher_id) {
+      return alert('Title, Class, Due Date and Teacher are required.');
     }
     setSaving(true);
     try {
@@ -296,7 +318,7 @@ function AssignmentList({ user, canManage, onOpenSubmissions }) {
         homework_type: form.homework_type,
         class_id: parseInt(form.class_id, 10),
         subject_id: form.subject_id ? parseInt(form.subject_id, 10) : null,
-        teacher_id: form.teacher_id ? parseInt(form.teacher_id, 10) : null,
+        teacher_id: (form.teacher_id && form.teacher_id !== 'none') ? parseInt(form.teacher_id, 10) : null,
         due_date: form.due_date,
         questions: questions.filter(q => q.trim() !== ''),
         attachments,
@@ -356,6 +378,14 @@ function AssignmentList({ user, canManage, onOpenSubmissions }) {
               className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
               <option value="">All Subjects</option>
               {subjectFilterOptions.map(s => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
+            </select>
+            <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
+          <div className="relative w-full sm:w-44">
+            <select value={teacherFilter} onChange={e => setTeacherFilter(e.target.value)}
+              className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+              <option value="">All Teachers</option>
+              {(teachers || []).map(t => <option key={t.id} value={String(t.id)}>{t.name}</option>)}
             </select>
             <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
@@ -574,7 +604,16 @@ function AssignmentList({ user, canManage, onOpenSubmissions }) {
                     </label>
                     <div className="relative">
                       <select value={form.subject_id}
-                        onChange={v => onSubjectChange(v.target.value)}
+                        onChange={e => {
+                          const sid = e.target.value;
+                          setForm(prev => {
+                            const next = { ...prev, subject_id: sid };
+                            if (prev.teacher_id && prev.teacher_id !== 'none' && sid && !(teacherSubjects?.[parseInt(prev.teacher_id, 10)] || []).includes(parseInt(sid, 10))) {
+                              next.teacher_id = '';
+                            }
+                            return next;
+                          });
+                        }}
                         className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
                         <option value="">{form.class_id ? 'Select a subject' : 'Select a class first'}</option>
                         {subjectsForClass.map(s => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
@@ -583,21 +622,24 @@ function AssignmentList({ user, canManage, onOpenSubmissions }) {
                     </div>
                   </div>
 
-                  {/* Teacher — auto-fills from the selected subject; still editable. */}
+                  {/* Teacher — narrowed to the chosen subject's teachers. */}
                   <div className="space-y-1.5 md:col-span-2">
-                    <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">
-                      Teacher
+                    <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider flex items-center gap-1">
+                      Teacher <span className="text-red-500">*</span>
                     </label>
                     <div className="relative">
                       <select value={form.teacher_id}
                         onChange={v => setForm({ ...form, teacher_id: v.target.value })}
-                        className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
-                        <option value="">Unassigned</option>
-                        {teachers.map(t => <option key={t.id} value={String(t.id)}>{t.name}</option>)}
+                        className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors" required>
+                        <option value="" disabled>Select Teacher</option>
+                        <option value="none">No Teacher</option>
+                        {teacherOptions.map(t => <option key={t.id} value={String(t.id)}>{t.name}</option>)}
                       </select>
                       <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                     </div>
-                    <p className="text-[10px] text-zinc-400">Picked automatically from the subject — change it if needed.</p>
+                    {noTeacherForSubject
+                      ? <p className="text-[10px] text-amber-600">No teacher is assigned to this subject yet. Assign it on the teacher's profile, or leave as No Teacher.</p>
+                      : <p className="text-[10px] text-zinc-400">Pick a subject first to see only that subject's teachers.</p>}
                   </div>
                 </div>
 

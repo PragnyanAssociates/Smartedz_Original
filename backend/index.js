@@ -7941,16 +7941,17 @@ app.get('/api/admin/homework/student/:studentId', async (req, res) => {
 
         const [rows] = await db.execute(
             `SELECT h.id, h.title, h.description, h.homework_type,
-                    h.class_id, h.subject_id, h.due_date, h.questions, h.attachments,
+                    h.class_id, h.subject_id, h.teacher_id, h.due_date, h.questions, h.attachments,
                     h.created_at, h.created_by,
                     c.className, c.section, sub.name AS subject_name,
-                    cu.name AS created_by_name,
+                    cu.name AS created_by_name, tu.name AS teacher_name,
                     s.id AS submission_id, s.written_answer, s.files AS submission_files,
                     s.submitted_at, s.grade, s.remarks
                FROM homework h
                LEFT JOIN classes  c   ON c.id = h.class_id
                LEFT JOIN subjects sub ON sub.id = h.subject_id
                LEFT JOIN users    cu  ON cu.id = h.created_by
+               LEFT JOIN users    tu  ON tu.id = h.teacher_id
                LEFT JOIN homework_submissions s
                       ON s.homework_id = h.id AND s.student_id = ?
               WHERE h.class_id = ? AND h.institutionId = ?`,
@@ -8197,6 +8198,7 @@ app.put('/api/admin/homework/grade/:submissionId', async (req, res) => {
         res.json({ success: true });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
+
 
 
 
@@ -9367,16 +9369,18 @@ app.get('/api/admin/labs/teacher/:userId', async (req, res) => {
         const isAdmin = me.role === 'Super Admin' || me.role === 'Developer';
 
         const baseSelect = `
-            SELECT l.id, l.title, l.description, l.class_id, l.subject_id,
+            SELECT l.id, l.title, l.description, l.class_id, l.subject_id, l.teacher_id,
                    l.created_by, l.created_at, l.updated_by, l.updated_at,
                    c.className, c.section,
                    sub.name AS subject_name,
+                   t.name  AS teacher_name,
                    u.name  AS created_by_name,
                    uu.name AS updated_by_name,
                    (SELECT COUNT(*) FROM lab_resources r WHERE r.lab_id = l.id) AS resource_count
               FROM digital_labs l
               LEFT JOIN classes  c  ON c.id = l.class_id
               LEFT JOIN subjects sub ON sub.id = l.subject_id
+              LEFT JOIN users    t  ON t.id = l.teacher_id
               LEFT JOIN users    u  ON u.id = l.created_by
               LEFT JOIN users    uu ON uu.id = l.updated_by`;
 
@@ -9398,10 +9402,11 @@ app.get('/api/admin/labs/student/:studentId', async (req, res) => {
         if (!sameTenant(req, u[0].institutionId)) return res.status(403).json({ error: 'This student belongs to another institution.' });
 
         const [labs] = await db.execute(
-            `SELECT l.*, sub.name AS subject_name,
+            `SELECT l.*, sub.name AS subject_name, t.name AS teacher_name,
                     usr.name AS created_by_name, uu.name AS updated_by_name
                FROM digital_labs l
                LEFT JOIN subjects sub ON sub.id = l.subject_id
+               LEFT JOIN users t ON t.id = l.teacher_id
                LEFT JOIN users usr ON usr.id = l.created_by
                LEFT JOIN users uu  ON uu.id = l.updated_by
               WHERE l.class_id = ? AND l.institutionId = ? ORDER BY l.created_at DESC`,
@@ -9416,6 +9421,30 @@ app.get('/api/admin/labs/student/:studentId', async (req, res) => {
 
         res.json(labs.map(l => ({ ...l, resources: resources.filter(r => r.lab_id === l.id) })));
     } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// --- 21.2b Teacher -> Subjects map (for the Create/Edit lab form) ---
+//   When a subject is chosen, the teacher dropdown is narrowed to teachers
+//   who teach that subject (their teaching assignments). { teacher_id: [subject_id,...] }.
+//   Unknown schema -> {} so the form simply shows all teachers.
+app.get('/api/admin/labs/teacher-subjects/:instId', async (req, res) => {
+    const instId = req.auth.role === 'Developer' ? req.params.instId : req.auth.institutionId;
+    try {
+        const [rows] = await db.execute(`
+            SELECT ts.teacher_id, ts.subject_id
+              FROM teacher_subjects ts
+              JOIN users u ON u.id = ts.teacher_id
+             WHERE u.institutionId = ?
+        `, [instId]);
+        const map = {};
+        (Array.isArray(rows) ? rows : []).forEach(r => {
+            (map[r.teacher_id] = map[r.teacher_id] || []).push(Number(r.subject_id));
+        });
+        res.json(map);
+    } catch (err) {
+        console.warn('[labs teacher-subjects]', err.message);
+        res.json({});
+    }
 });
 
 // --- 21.3 Stream Resource File (Video/PDF) ---
@@ -9441,7 +9470,7 @@ app.get('/api/admin/labs/resource/:id', async (req, res) => {
 app.post('/api/admin/labs', labUpload.any(), async (req, res) => {
     const institutionId = req.auth.institutionId;
     const actor_id = req.auth.userId;                 // creator / last-updater from token
-    const { id, title, description, class_id, subject_id, resources: resourcesRaw } = req.body;
+    const { id, title, description, class_id, subject_id, teacher_id, resources: resourcesRaw } = req.body;
 
     // Ownership + class guards run on the pool BEFORE we take a transaction
     // connection, so there's no transaction/connection to leak on a 403.
@@ -9470,10 +9499,10 @@ app.post('/api/admin/labs', labUpload.any(), async (req, res) => {
         if (id) {
             await conn.execute(
                 `UPDATE digital_labs
-                    SET title=?, description=?, class_id=?, subject_id=?,
+                    SET title=?, description=?, class_id=?, subject_id=?, teacher_id=?,
                         updated_by=?, updated_at=CURRENT_TIMESTAMP
                   WHERE id=?`,
-                [title, description, class_id, subject_id || null, actor_id, id]
+                [title, description, class_id, subject_id || null, teacher_id || null, actor_id, id]
             );
 
             const [oldRes] = await conn.execute(
@@ -9485,9 +9514,9 @@ app.post('/api/admin/labs', labUpload.any(), async (req, res) => {
             await conn.execute('DELETE FROM lab_resources WHERE lab_id=?', [id]);
         } else {
             const [resData] = await conn.execute(
-                `INSERT INTO digital_labs (institutionId, title, description, class_id, subject_id, created_by, updated_by)
-                 VALUES (?,?,?,?,?,?,?)`,
-                [institutionId, title, description, class_id, subject_id || null, actor_id, actor_id]
+                `INSERT INTO digital_labs (institutionId, title, description, class_id, subject_id, teacher_id, created_by, updated_by)
+                 VALUES (?,?,?,?,?,?,?,?)`,
+                [institutionId, title, description, class_id, subject_id || null, teacher_id || null, actor_id, actor_id]
             );
             labId = resData.insertId;
         }
@@ -9540,11 +9569,12 @@ app.get('/api/admin/labs/:id', async (req, res) => {
         const labId = req.params.id;
 
         const [labs] = await db.execute(
-            `SELECT l.*, sub.name AS subject_name,
+            `SELECT l.*, sub.name AS subject_name, t.name AS teacher_name,
                     usr.name AS created_by_name, uu.name AS updated_by_name,
                     c.className, c.section
              FROM digital_labs l
              LEFT JOIN subjects sub ON sub.id = l.subject_id
+             LEFT JOIN users t ON t.id = l.teacher_id
              LEFT JOIN users usr ON usr.id = l.created_by
              LEFT JOIN users uu  ON uu.id = l.updated_by
              LEFT JOIN classes c ON c.id = l.class_id

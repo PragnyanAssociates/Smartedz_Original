@@ -106,11 +106,14 @@ export default function TeacherLabs({ canManage = true }) {
   // List filters (client-side, over the already-loaded labs). '' = All.
   const [classFilter, setClassFilter]     = useState('');
   const [subjectFilter, setSubjectFilter] = useState('');
+  const [teacherFilter, setTeacherFilter] = useState('');
   
   // Data for Selects
   const [classes, setClasses] = useState([]);
   const [subjects, setSubjects] = useState([]);
   const [subjectClasses, setSC] = useState({});
+  const [teachers, setTeachers] = useState([]);
+  const [teacherSubjects, setTeacherSubjects] = useState({});
   
   // Navigation / Modal States
   const [modalOpen, setModalOpen] = useState(false);
@@ -122,7 +125,7 @@ export default function TeacherLabs({ canManage = true }) {
   const [detailRefresh, setDetailRefresh] = useState(0);
   
   // Form State
-  const [form, setForm] = useState({ title: '', description: '', class_id: '', subject_id: '' });
+  const [form, setForm] = useState({ title: '', description: '', class_id: '', subject_id: '', teacher_id: '' });
   const [resources, setResources] = useState([]);
 
   // Card is the default layout; remembered per browser.
@@ -151,12 +154,29 @@ export default function TeacherLabs({ canManage = true }) {
       setClasses(d.classes || []);
       setSubjects(d.subjects || []);
       setSC(d.subjectClasses || {});
+      setTeachers((d.users || []).filter(u => (u.role || '').toLowerCase().includes('teacher')));
+      try {
+        const tsRes = await fetch(`${API_BASE_URL}/admin/labs/teacher-subjects/${user.institutionId}`);
+        const tsData = await tsRes.json();
+        setTeacherSubjects(tsData && typeof tsData === 'object' && !Array.isArray(tsData) ? tsData : {});
+      } catch (_) { setTeacherSubjects({}); }
     } catch (e) { console.error('Load Form Data Error:', e); }
   }, [user]);
 
   useEffect(() => { load(); loadFormData(); }, [load, loadFormData]);
 
   // --- Filter Logic ---
+  const teacherOptions = useMemo(() => {
+    const base = teachers || [];
+    const sid = parseInt(form.subject_id, 10);
+    let list = !form.subject_id ? base : base.filter(t => (teacherSubjects?.[t.id] || []).includes(sid));
+    if (form.teacher_id && form.teacher_id !== 'none' && !list.some(t => String(t.id) === String(form.teacher_id))) {
+      const assigned = base.find(t => String(t.id) === String(form.teacher_id));
+      if (assigned) list = [assigned, ...list];
+    }
+    return list;
+  }, [teachers, teacherSubjects, form.subject_id, form.teacher_id]);
+
   const subjectsForClass = useMemo(() => {
     if (!form.class_id) return subjects;
     const cid = parseInt(form.class_id, 10);
@@ -194,6 +214,7 @@ export default function TeacherLabs({ canManage = true }) {
     let list = labs;
     if (classFilter)   list = list.filter(l => String(l.class_id) === String(classFilter));
     if (subjectFilter) list = list.filter(l => String(l.subject_id) === String(subjectFilter));
+    if (teacherFilter) list = list.filter(l => String(l.teacher_id) === String(teacherFilter));
     const q = query.toLowerCase().trim();
     if (q) {
       list = list.filter(l =>
@@ -204,15 +225,15 @@ export default function TeacherLabs({ canManage = true }) {
       );
     }
     return list;
-  }, [labs, query, classFilter, subjectFilter]);
+  }, [labs, query, classFilter, subjectFilter, teacherFilter]);
 
-  const hasActiveFilter = Boolean(query.trim() || classFilter || subjectFilter);
+  const hasActiveFilter = Boolean(query.trim() || classFilter || subjectFilter || teacherFilter);
   const classLabel = (c) => `${c.className}${c.section ? ' - ' + c.section : ''}`;
 
   // --- Modal / Resource Helpers ---
   const openCreate = () => {
     setEditing(null);
-    setForm({ title: '', description: '', class_id: '', subject_id: '' });
+    setForm({ title: '', description: '', class_id: '', subject_id: '', teacher_id: '' });
     setResources([]);
     setModalOpen(true);
   };
@@ -224,7 +245,8 @@ export default function TeacherLabs({ canManage = true }) {
       title: lab.title || '',
       description: lab.description || '',
       class_id: lab.class_id ? String(lab.class_id) : '',
-      subject_id: lab.subject_id ? String(lab.subject_id) : ''
+      subject_id: lab.subject_id ? String(lab.subject_id) : '',
+      teacher_id: lab.teacher_id ? String(lab.teacher_id) : 'none'
     });
     try {
       const res = await fetch(`${API_BASE_URL}/admin/labs/${lab.id}`);
@@ -240,7 +262,7 @@ export default function TeacherLabs({ canManage = true }) {
 
   const handleSave = async (e) => {
     e.preventDefault();
-    if (!form.title.trim() || !form.class_id) return alert('Title and Class are required.');
+    if (!form.title.trim() || !form.class_id || !form.teacher_id) return alert('Title, Class and Teacher are required.');
 
     setSaving(true);
     // Create standard FormData payload
@@ -250,6 +272,7 @@ export default function TeacherLabs({ canManage = true }) {
     fd.append('description', form.description);
     fd.append('class_id', form.class_id);
     fd.append('subject_id', form.subject_id);
+    fd.append('teacher_id', form.teacher_id === 'none' ? '' : form.teacher_id);
     fd.append('created_by', user.id);
     if (editing) fd.append('id', editing.id);
     
@@ -353,11 +376,35 @@ export default function TeacherLabs({ canManage = true }) {
               <div className="space-y-1.5">
                 <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Subject</label>
                 <div className="relative">
-                  <select value={form.subject_id} onChange={e => setForm({ ...form, subject_id: e.target.value })}
+                  <select value={form.subject_id}
+                    onChange={e => {
+                      const sid = e.target.value;
+                      setForm(prev => {
+                        const next = { ...prev, subject_id: sid };
+                        if (prev.teacher_id && prev.teacher_id !== 'none' && sid && !(teacherSubjects?.[parseInt(prev.teacher_id, 10)] || []).includes(parseInt(sid, 10))) {
+                          next.teacher_id = '';
+                        }
+                        return next;
+                      });
+                    }}
                     className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 appearance-none shadow-sm cursor-pointer transition-colors">
                     <option value="">{form.class_id ? 'Select a subject' : 'Select a class first'}</option>
                     {subjectsForClass.map(s => (
                       <option key={s.id} value={String(s.id)}>{s.name}</option>
+                    ))}
+                  </select>
+                  <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Teacher <span className="text-red-500">*</span></label>
+                <div className="relative">
+                  <select value={form.teacher_id} onChange={e => setForm({ ...form, teacher_id: e.target.value })}
+                    className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 appearance-none shadow-sm cursor-pointer transition-colors" required>
+                    <option value="" disabled>Select Teacher</option>
+                    <option value="none">No Teacher</option>
+                    {teacherOptions.map(t => (
+                      <option key={t.id} value={String(t.id)}>{t.name}</option>
                     ))}
                   </select>
                   <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -531,6 +578,14 @@ export default function TeacherLabs({ canManage = true }) {
             </select>
             <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
+          <div className="relative w-full sm:w-40">
+            <select value={teacherFilter} onChange={e => setTeacherFilter(e.target.value)}
+              className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+              <option value="">All Teachers</option>
+              {(teachers || []).map(t => <option key={t.id} value={String(t.id)}>{t.name}</option>)}
+            </select>
+            <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
         </div>
 
         <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
@@ -601,6 +656,9 @@ export default function TeacherLabs({ canManage = true }) {
                 <p className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider mt-1.5 line-clamp-1">
                   {lab.class_group} {lab.subject_name ? `- ${lab.subject_name}` : ''}
                 </p>
+                {lab.teacher_name && (
+                  <p className="text-[10px] text-zinc-400 mt-0.5 line-clamp-1"><span className="font-semibold text-zinc-500">Teacher:</span> {lab.teacher_name}</p>
+                )}
                 
                 {/* Created / Updated audit line */}
                 <div className="mt-2 space-y-0.5">
@@ -665,6 +723,7 @@ export default function TeacherLabs({ canManage = true }) {
                     <td className="px-5 py-4 text-xs font-medium text-zinc-600">
                       <div>{lab.class_group || '\u2014'}</div>
                       {lab.subject_name && <div className="text-[11px] text-zinc-400 mt-0.5">{lab.subject_name}</div>}
+                      {lab.teacher_name && <div className="text-[11px] text-zinc-400 mt-0.5">Teacher: {lab.teacher_name}</div>}
                     </td>
                     <td className="px-5 py-4 text-xs font-medium text-zinc-500 whitespace-nowrap">
                       {lab.resource_count > 0 ? `${lab.resource_count} resource${lab.resource_count !== 1 ? 's' : ''}` : 'Empty'}
@@ -767,6 +826,11 @@ function LabDetailView({ lab, onBack, canManage, onEdit, onDelete, refreshToken 
               <span className="flex items-center gap-1.5 bg-zinc-100 px-2 py-1 rounded-md text-zinc-600">
                 <BookOpen className="size-3.5" /> {meta.subject_name || 'General'}
               </span>
+              {meta.teacher_name && (
+                <span className="flex items-center gap-1.5 bg-zinc-100 px-2 py-1 rounded-md text-zinc-600">
+                  <User className="size-3.5" /> {meta.teacher_name}
+                </span>
+              )}
               <span className="flex items-center gap-1.5 bg-zinc-100 px-2 py-1 rounded-md text-zinc-600">
                 <User className="size-3.5" /> {meta.created_by_name || 'Teacher'}
                 {meta.created_at && <span className="normal-case font-normal text-zinc-400">| {fmtIST(meta.created_at)}</span>}

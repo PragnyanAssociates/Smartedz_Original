@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { API_BASE_URL } from '../../apiConfig';
 import {
   Loader2, Upload, FileText, Eye, Trash2, Edit, Paperclip,
-  CheckCircle2, Clock, XCircle, BookOpen, X, ClipboardList, Send, User, Search
+  CheckCircle2, Clock, XCircle, BookOpen, X, ClipboardList, Send, User, Search, ChevronDown
 } from 'lucide-react';
 import { fmtDate, fileToBase64, statusStyle } from './HwUtils';
 import FileViewer from './FileViewer';
@@ -45,6 +45,7 @@ export default function StudentHomework() {
   const [selectedId, setSelId]  = useState(null);
   const [filter, setFilter]     = useState('All');
   const [query, setQuery]       = useState('');
+  const [teacherFilter, setTeacherFilter] = useState('');
   const [busy, setBusy]         = useState(null);   // homework id being acted on
   const [writingFor, setWriting] = useState(null);  // homework obj for written screen
 
@@ -72,19 +73,28 @@ export default function StudentHomework() {
     if (items.length > 0 && !selectedId) setSelId(items[0].id);
   }, [items, selectedId]);
 
+  // Teacher filter options: only teachers who actually have homework here.
+  const teacherOptions = useMemo(() => {
+    const map = new Map();
+    items.forEach(i => { if (i.teacher_id && i.teacher_name) map.set(String(i.teacher_id), i.teacher_name); });
+    return Array.from(map, ([id, name]) => ({ id, name }));
+  }, [items]);
+
   const filtered = useMemo(() => {
     let list = items;
     if (filter === 'Pending') list = list.filter(i => !i.submission_id);
     else if (filter === 'Completed') list = list.filter(i => i.submission_id);
+    if (teacherFilter) list = list.filter(i => String(i.teacher_id) === String(teacherFilter));
     const q = query.trim().toLowerCase();
     if (q) {
       list = list.filter(i =>
         (i.title || '').toLowerCase().includes(q) ||
         (i.subject_name || '').toLowerCase().includes(q) ||
+        (i.teacher_name || '').toLowerCase().includes(q) ||
         (i.created_by_name || '').toLowerCase().includes(q));
     }
     return list;
-  }, [items, filter, query]);
+  }, [items, filter, query, teacherFilter]);
 
   const selected = useMemo(
     () => items.find(i => i.id === selectedId) || null,
@@ -195,12 +205,22 @@ export default function StudentHomework() {
                 </button>
               )}
             </div>
+            {teacherOptions.length > 0 && (
+              <div className="relative">
+                <select value={teacherFilter} onChange={e => setTeacherFilter(e.target.value)}
+                  className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+                  <option value="">All Teachers</option>
+                  {teacherOptions.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+                <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+            )}
           </div>
           <div className="flex-1 overflow-y-auto custom-scrollbar divide-y divide-zinc-100">
             {filtered.length === 0 ? (
               <div className="p-8 flex flex-col items-center justify-center h-full text-center">
                 <p className="text-zinc-400 text-sm font-medium">
-                  {query.trim() ? 'No homework matches your search.' : 'No assignments here.'}
+                  {(query.trim() || teacherFilter) ? 'No homework matches your filters.' : 'No assignments here.'}
                 </p>
               </div>
             ) : filtered.map(it => {
@@ -219,8 +239,11 @@ export default function StudentHomework() {
                       <p className={`text-[11px] font-medium mt-1 ${overdue ? 'text-red-500' : 'text-zinc-500'}`}>
                         Due {fmtDate(it.due_date)}
                       </p>
+                      {it.teacher_name && (
+                        <p className="text-[10px] font-medium text-zinc-400 mt-1 truncate">Teacher: {it.teacher_name}</p>
+                      )}
                       {(it.created_by_name || it.created_at) && (
-                        <p className="text-[10px] font-medium text-zinc-400 mt-1 truncate">
+                        <p className="text-[10px] font-medium text-zinc-400 mt-0.5 truncate">
                           {it.created_by_name ? `By ${it.created_by_name}` : ''}
                           {it.created_by_name && it.created_at ? ' - ' : ''}
                           {it.created_at ? fmtCreatedAt(it.created_at) : ''}
@@ -293,6 +316,9 @@ function AssignmentDetail({ hw, busy, onSubmitFiles, onWrite, onDelete }) {
         <div className="flex flex-wrap items-center gap-3 sm:gap-5 mt-4 text-xs font-medium text-zinc-500">
           <span className="flex items-center gap-1.5"><BookOpen className="size-3.5 text-zinc-400" />
             {hw.subject_name || '-'}</span>
+          {hw.teacher_name && (
+            <span className="flex items-center gap-1.5"><User className="size-3.5 text-zinc-400" /> {hw.teacher_name}</span>
+          )}
           <span className="flex items-center gap-1.5">Type: {hw.homework_type}</span>
           <span className={`flex items-center gap-1.5 ${overdue ? 'text-red-500 font-semibold' : ''}`}>
             <Clock className="size-3.5 text-zinc-400" /> Due {fmtDate(hw.due_date)}

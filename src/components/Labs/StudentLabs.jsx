@@ -4,7 +4,7 @@ import { API_BASE_URL } from '../../apiConfig';
 import {
   Loader2, FlaskConical, Video, LinkIcon, Radio, ExternalLink,
   Search, BookOpen, Clock, ArrowLeft, User, FileText, PencilLine,
-  HelpCircle, X, ShieldCheck, LayoutGrid, List
+  HelpCircle, X, ShieldCheck, LayoutGrid, List, ChevronDown
 } from 'lucide-react';
 
 // =====================================================================
@@ -90,6 +90,7 @@ export default function StudentLabs() {
   const [labs, setLabs]       = useState([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery]     = useState('');
+  const [teacherFilter, setTeacherFilter] = useState('');
   const [openLab, setOpenLab] = useState(null);   // lab object for detail view
 
   // Card is the default layout; remembered per browser.
@@ -111,14 +112,26 @@ export default function StudentLabs() {
 
   useEffect(() => { load(); }, [load]);
 
+  // Teacher filter options: only teachers who actually have labs here.
+  const teacherOptions = useMemo(() => {
+    const map = new Map();
+    labs.forEach(l => { if (l.teacher_id && l.teacher_name) map.set(String(l.teacher_id), l.teacher_name); });
+    return Array.from(map, ([id, name]) => ({ id, name }));
+  }, [labs]);
+
   const filtered = useMemo(() => {
-    if (!query.trim()) return labs;
-    const q = query.toLowerCase();
-    return labs.filter(l =>
-      (l.title || '').toLowerCase().includes(q) ||
-      (l.subject_name || '').toLowerCase().includes(q) ||
-      (l.created_by_name || '').toLowerCase().includes(q));
-  }, [labs, query]);
+    let list = labs;
+    if (teacherFilter) list = list.filter(l => String(l.teacher_id) === String(teacherFilter));
+    const q = query.toLowerCase().trim();
+    if (q) {
+      list = list.filter(l =>
+        (l.title || '').toLowerCase().includes(q) ||
+        (l.subject_name || '').toLowerCase().includes(q) ||
+        (l.teacher_name || '').toLowerCase().includes(q) ||
+        (l.created_by_name || '').toLowerCase().includes(q));
+    }
+    return list;
+  }, [labs, query, teacherFilter]);
 
   if (openLab) {
     return <LabDetail lab={openLab} onBack={() => setOpenLab(null)} />;
@@ -140,15 +153,25 @@ export default function StudentLabs() {
         <LabsHelp />
       </header>
 
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
         <div className="relative w-full sm:w-72 shrink-0">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 size-4" />
           <input value={query} onChange={e => setQuery(e.target.value)}
             placeholder="Search labs..."
             className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-9 pr-4 text-sm outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors placeholder:text-zinc-400" />
         </div>
+        {teacherOptions.length > 0 && (
+          <div className="relative w-full sm:w-52 shrink-0">
+            <select value={teacherFilter} onChange={e => setTeacherFilter(e.target.value)}
+              className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+              <option value="">All Teachers</option>
+              {teacherOptions.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+            <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
+        )}
         {/* Card / List view toggle — card is the default */}
-        <div className="flex items-center gap-1 bg-zinc-100/80 p-1 rounded-md shrink-0 self-start sm:self-auto">
+        <div className="flex items-center gap-1 bg-zinc-100/80 p-1 rounded-md shrink-0 self-start sm:self-auto sm:ml-auto">
           <button onClick={() => setLayoutView('card')} title="Card view"
             className={`size-7 flex items-center justify-center rounded transition-colors ${
               layout === 'card' ? 'bg-white text-primary shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
@@ -172,7 +195,7 @@ export default function StudentLabs() {
         ) : filtered.length === 0 ? (
           <div className="bg-white p-12 rounded-lg ring-1 ring-black/5 border-dashed text-center flex flex-col items-center">
             <FlaskConical className="size-10 text-zinc-300 mb-3" />
-            <p className="text-zinc-500 text-sm font-medium">No labs posted for your class yet.</p>
+            <p className="text-zinc-500 text-sm font-medium">{(query.trim() || teacherFilter) ? 'No labs match your filters.' : 'No labs posted for your class yet.'}</p>
           </div>
         ) : layout === 'card' ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">
@@ -191,6 +214,9 @@ export default function StudentLabs() {
                   <p className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wider mt-1.5 line-clamp-1">
                     {lab.subject_name || 'General'}
                   </p>
+                  {lab.teacher_name && (
+                    <p className="text-[10px] text-zinc-400 mt-0.5 line-clamp-1"><span className="font-semibold text-zinc-500">Teacher:</span> {lab.teacher_name}</p>
+                  )}
                   
                   {/* Created / Updated audit line */}
                   <div className="mt-2 space-y-0.5">
@@ -251,7 +277,10 @@ export default function StudentLabs() {
                           <div className="font-semibold text-zinc-900 text-sm break-words">{lab.title}</div>
                         </div>
                       </td>
-                      <td className="px-5 py-4 text-xs font-medium text-zinc-600 whitespace-nowrap">{lab.subject_name || 'General'}</td>
+                      <td className="px-5 py-4 text-xs font-medium text-zinc-600 whitespace-nowrap">
+                        <div>{lab.subject_name || 'General'}</div>
+                        {lab.teacher_name && <div className="text-[11px] text-zinc-400 mt-0.5">Teacher: {lab.teacher_name}</div>}
+                      </td>
                       <td className="px-5 py-4 text-xs font-medium text-zinc-500 whitespace-nowrap">
                         {count > 0 ? `${count} resource${count !== 1 ? 's' : ''}` : 'No resources'}
                       </td>
@@ -314,6 +343,11 @@ function LabDetail({ lab, onBack }) {
               <span className="flex items-center gap-1.5 bg-zinc-100 px-2 py-1 rounded-md text-zinc-600">
                 <BookOpen className="size-3.5" /> {lab.subject_name || 'General'}
               </span>
+              {lab.teacher_name && (
+                <span className="flex items-center gap-1.5 bg-zinc-100 px-2 py-1 rounded-md text-zinc-600">
+                  <User className="size-3.5" /> {lab.teacher_name}
+                </span>
+              )}
               {lab.created_by_name && (
                 <span className="flex items-center gap-1.5 bg-zinc-100 px-2 py-1 rounded-md text-zinc-600">
                   <User className="size-3.5" /> {lab.created_by_name}
