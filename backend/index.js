@@ -18417,11 +18417,19 @@ app.post('/api/presence/ping', async (req, res) => {
         //   user's session open. The session id arrives in the X-Session-Id
         //   header (fallback: body). Fire-and-forget — presence must never
         //   fail because of this.
+        //
+        //   REVIVE: if the same browser pings again after the session was
+        //   auto-closed for idle (screen sleep / lock / laptop shut), the
+        //   user is clearly still here — reopen the session instead of
+        //   leaving them shown as "logged out". An EXPLICIT sign-out
+        //   (end_reason='logout') is never revived (the client drops the id
+        //   on logout, so no ping carries it anyway).
         const sid = req.headers['x-session-id'] || req.body.session_id;
         if (sid) {
             db.execute(
-                `UPDATE user_sessions SET last_seen = NOW()
-                  WHERE id = ? AND user_id = ? AND ended_at IS NULL`,
+                `UPDATE user_sessions
+                    SET last_seen = NOW(), ended_at = NULL, end_reason = NULL
+                  WHERE id = ? AND user_id = ? AND (ended_at IS NULL OR end_reason = 'idle')`,
                 [sid, req.auth.userId]
             ).catch(() => {});
         }
@@ -25355,7 +25363,14 @@ function describeAction(method, path) {
     const verb = method === 'POST' ? 'Created'
         : (method === 'PUT' || method === 'PATCH') ? 'Updated'
         : method === 'DELETE' ? 'Deleted' : method;
-    let rest = String(path || '').replace(/^\/api\/?/, '').replace(/^admin\/?/, '');
+    // The path may arrive as '/api/admin/study-materials/5', or already
+    // stripped to '/admin/study-materials/5' (Express removes the mount
+    // prefix inside a mounted middleware). Peel off /api and /admin either
+    // way, then take the first real segment as the module.
+    let rest = String(path || '')
+        .replace(/^\/?api\//, '')     // drop leading /api/ or api/
+        .replace(/^\/?admin\//, '')   // drop leading /admin/ or admin/
+        .replace(/^\/+/, '');         // any remaining leading slash
     const seg = (rest.split('?')[0].split('/').filter(Boolean)[0] || 'app').toLowerCase();
     const label = ACT_MODULE_LABELS[seg] ||
         seg.replace(/[-_]/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
