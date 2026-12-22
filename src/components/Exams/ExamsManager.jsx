@@ -55,6 +55,7 @@ export default function ExamsManager({ canManage }) {
   // so there's nothing to refetch.
   const [classFilter, setClassFilter]     = useState('');
   const [subjectFilter, setSubjectFilter] = useState('');
+  const [teacherFilter, setTeacherFilter] = useState('');
   const [search, setSearch]               = useState('');
 
   // -----------------------------------------------------------------
@@ -100,7 +101,22 @@ export default function ExamsManager({ canManage }) {
       .sort((a, b) => a.label.localeCompare(b.label));
   }, [exams, classFilter]);
 
-  // Changing the class clears the subject only when that subject has no exam
+  // Teachers that actually have exams, narrowed by the active class/subject filter.
+  const teacherOptions = useMemo(() => {
+    const map = new Map();
+    exams.forEach(e => {
+      if (e.teacher_id == null) return;
+      if (classFilter && String(e.class_id) !== String(classFilter)) return;
+      if (subjectFilter && String(e.subject_id) !== String(subjectFilter)) return;
+      const key = String(e.teacher_id);
+      if (!map.has(key)) map.set(key, e.teacher_name || `Teacher ${e.teacher_id}`);
+    });
+    return [...map.entries()]
+      .map(([id, label]) => ({ id, label }))
+      .sort((a, b) => a.label.localeCompare(b.label));
+  }, [exams, classFilter, subjectFilter]);
+
+  // Changing the class clears the subject/teacher only when they have no exam
   // in the newly-chosen class.
   const onClassFilterChange = (v) => {
     setClassFilter(v);
@@ -109,12 +125,18 @@ export default function ExamsManager({ canManage }) {
         String(e.class_id) === String(v) && String(e.subject_id) === String(subjectFilter));
       if (!stillValid) setSubjectFilter('');
     }
+    if (v && teacherFilter) {
+      const stillValidT = exams.some(e =>
+        String(e.class_id) === String(v) && String(e.teacher_id) === String(teacherFilter));
+      if (!stillValidT) setTeacherFilter('');
+    }
   };
 
   const filtered = useMemo(() => {
     let list = exams;
     if (classFilter)   list = list.filter(e => String(e.class_id) === String(classFilter));
     if (subjectFilter) list = list.filter(e => String(e.subject_id) === String(subjectFilter));
+    if (teacherFilter) list = list.filter(e => String(e.teacher_id) === String(teacherFilter));
     const q = search.trim().toLowerCase();
     if (q) list = list.filter(e =>
       (e.title || '').toLowerCase().includes(q) ||
@@ -125,9 +147,9 @@ export default function ExamsManager({ canManage }) {
       (e.created_by_name || '').toLowerCase().includes(q)
     );
     return list;
-  }, [exams, classFilter, subjectFilter, search]);
+  }, [exams, classFilter, subjectFilter, teacherFilter, search]);
 
-  const hasActiveFilter = Boolean(classFilter || subjectFilter || search.trim());
+  const hasActiveFilter = Boolean(classFilter || subjectFilter || teacherFilter || search.trim());
 
   // -----------------------------------------------------------------
   const handleDelete = async (exam) => {
@@ -196,8 +218,17 @@ export default function ExamsManager({ canManage }) {
                 </select>
                 <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
+              <div className="relative w-full sm:w-44">
+                <select value={teacherFilter} onChange={e => setTeacherFilter(e.target.value)}
+                  className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors disabled:bg-zinc-50 disabled:text-zinc-400"
+                  disabled={teacherOptions.length === 0}>
+                  <option value="">All teachers</option>
+                  {teacherOptions.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}
+                </select>
+                <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
               {hasActiveFilter && (
-                <button onClick={() => { setClassFilter(''); setSubjectFilter(''); setSearch(''); }}
+                <button onClick={() => { setClassFilter(''); setSubjectFilter(''); setTeacherFilter(''); setSearch(''); }}
                   className="text-[11px] font-medium text-primary hover:underline self-center whitespace-nowrap col-span-2 sm:col-auto">
                   Reset
                 </button>
@@ -230,7 +261,7 @@ export default function ExamsManager({ canManage }) {
             {exams.length > 0 && hasActiveFilter ? 'No exams match these filters.' : 'No exams created yet.'}
           </p>
           {exams.length > 0 && hasActiveFilter ? (
-            <button onClick={() => { setClassFilter(''); setSubjectFilter(''); setSearch(''); }}
+            <button onClick={() => { setClassFilter(''); setSubjectFilter(''); setTeacherFilter(''); setSearch(''); }}
               className="text-xs font-semibold text-primary hover:underline mt-2">
               Clear filters
             </button>

@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { API_BASE_URL } from '../../apiConfig';
 import {
   Loader2, Play, ArrowLeft, ArrowRight, HelpCircle, CheckCircle2,
-  Clock, ChevronRight, Send, BookOpen, User, Search, X
+  Clock, ChevronRight, Send, BookOpen, User, Search, X, ChevronDown
 } from 'lucide-react';
 
 // =====================================================================
@@ -51,18 +51,28 @@ function ExamList({ onTake, onResult }) {
   const [exams, setExams]     = useState([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery]     = useState('');
+  const [teacherFilter, setTeacherFilter] = useState('');
+
+  // Teacher filter options: only teachers who actually have exams here.
+  const teacherOptions = useMemo(() => {
+    const map = new Map();
+    exams.forEach(e => { if (e.teacher_id && e.teacher_name) map.set(String(e.teacher_id), e.teacher_name); });
+    return Array.from(map, ([id, name]) => ({ id, name }));
+  }, [exams]);
 
   const filtered = useMemo(() => {
+    let list = exams;
+    if (teacherFilter) list = list.filter(e => String(e.teacher_id) === String(teacherFilter));
     const q = query.trim().toLowerCase();
-    if (!q) return exams;
-    return exams.filter(e =>
+    if (q) list = list.filter(e =>
       (e.title || '').toLowerCase().includes(q) ||
       (e.className || '').toLowerCase().includes(q) ||
       (e.section || '').toLowerCase().includes(q) ||
       (e.subject_name || '').toLowerCase().includes(q) ||
       (e.teacher_name || '').toLowerCase().includes(q) ||
       (e.created_by_name || '').toLowerCase().includes(q));
-  }, [exams, query]);
+    return list;
+  }, [exams, query, teacherFilter]);
 
   const load = useCallback(async () => {
     if (!user?.id) return;
@@ -96,6 +106,16 @@ function ExamList({ onTake, onResult }) {
             </button>
           )}
         </div>
+        {teacherOptions.length > 0 && (
+          <div className="relative w-full sm:w-52 shrink-0">
+            <select value={teacherFilter} onChange={e => setTeacherFilter(e.target.value)}
+              className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+              <option value="">All Teachers</option>
+              {teacherOptions.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+            <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
+        )}
       </div>
       {exams.length === 0 ? (
         <div className="bg-white p-12 rounded-lg ring-1 ring-black/5 border-dashed text-center flex flex-col items-center">
@@ -105,7 +125,7 @@ function ExamList({ onTake, onResult }) {
       ) : filtered.length === 0 ? (
         <div className="bg-white p-12 rounded-lg ring-1 ring-black/5 border-dashed text-center flex flex-col items-center">
           <BookOpen className="size-10 text-zinc-300 mb-3" />
-          <p className="text-zinc-500 text-sm font-medium">No exams match your search.</p>
+          <p className="text-zinc-500 text-sm font-medium">{(query.trim() || teacherFilter) ? 'No exams match your filters.' : 'No exams match your search.'}</p>
         </div>
       ) : (
       <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-x-auto custom-scrollbar">

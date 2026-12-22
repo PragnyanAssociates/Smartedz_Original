@@ -3,7 +3,7 @@ import { useAuth } from '../../context/AuthContext';
 import { API_BASE_URL } from '../../apiConfig';
 import { 
   Users, Clock, GraduationCap, Video, Search, X, 
-  Link as LinkIcon, Loader2, RefreshCw, LayoutGrid, List, FileText, User 
+  Link as LinkIcon, Loader2, RefreshCw, LayoutGrid, List, FileText, User, ChevronDown
 } from 'lucide-react';
 
 // Render a UTC datetime (Railway stores UTC) as IST for display. Handles
@@ -30,6 +30,7 @@ export default function StudentPTM() {
   const [meetings, setMeetings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
+  const [teacherFilter, setTeacherFilter] = useState('');
 
   // Card / List view toggle (card is the default), persisted per-browser.
   const VIEW_KEY = 'smartedz:ptmStudentView';
@@ -54,8 +55,16 @@ export default function StudentPTM() {
 
   useEffect(() => { loadMeetings(); }, [loadMeetings]);
 
+  // Teacher filter options: only teachers who actually have meetings here.
+  const teacherOptions = useMemo(() => {
+    const map = new Map();
+    meetings.forEach(m => { if (m.teacher_id && m.teacher_name) map.set(String(m.teacher_id), m.teacher_name); });
+    return Array.from(map, ([id, name]) => ({ id, name }));
+  }, [meetings]);
+
   const filtered = useMemo(() => {
     let list = [...meetings];
+    if (teacherFilter) list = list.filter(m => String(m.teacher_id) === String(teacherFilter));
     if (query.trim()) {
       const q = query.toLowerCase();
       list = list.filter(m => 
@@ -66,7 +75,7 @@ export default function StudentPTM() {
       );
     }
     return list;
-  }, [query, meetings]);
+  }, [query, meetings, teacherFilter]);
 
   const handleJoinMeeting = (link) => {
     if (link) window.open(link, '_blank');
@@ -85,7 +94,7 @@ export default function StudentPTM() {
         </p>
       </header>
 
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
         <div className="relative w-full sm:w-72 shrink-0">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 size-4" />
           <input value={query} onChange={e => setQuery(e.target.value)}
@@ -97,8 +106,19 @@ export default function StudentPTM() {
             </button>
           )}
         </div>
+
+        {teacherOptions.length > 0 && (
+          <div className="relative w-full sm:w-52 shrink-0">
+            <select value={teacherFilter} onChange={e => setTeacherFilter(e.target.value)}
+              className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+              <option value="">All Teachers</option>
+              {teacherOptions.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+            <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
+        )}
         
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+        <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
           {/* Card / List toggle */}
           <div className="flex items-center gap-1 bg-zinc-100 rounded-md p-1 shrink-0">
             <button onClick={() => setViewMode('card')} title="Card view"
@@ -127,7 +147,7 @@ export default function StudentPTM() {
         ) : filtered.length === 0 ? (
           <div className="bg-white p-12 rounded-lg ring-1 ring-black/5 border-dashed text-center flex flex-col items-center">
             <Users className="size-10 text-zinc-300 mb-3" />
-            <p className="text-zinc-500 text-sm font-medium">No meetings found.</p>
+            <p className="text-zinc-500 text-sm font-medium">{(query.trim() || teacherFilter) ? 'No meetings match your filters.' : 'No meetings found.'}</p>
           </div>
         ) : viewMode === 'card' ? (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">

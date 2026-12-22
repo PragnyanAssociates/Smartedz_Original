@@ -97,7 +97,7 @@ export default function ExamEditor({ examToEdit, onFinish }) {
             class_id: examData.class_id ? String(examData.class_id) : '',
             section: examData.section || '',
             subject_id: examData.subject_id ? String(examData.subject_id) : '',
-            teacher_id: examData.teacher_id ? String(examData.teacher_id) : '',
+            teacher_id: examData.teacher_id ? String(examData.teacher_id) : 'none',
             time_limit_mins: examData.time_limit_mins || 0,
             status: examData.status || 'published'
           });
@@ -124,19 +124,35 @@ export default function ExamEditor({ examToEdit, onFinish }) {
     return subjects.filter(s => allTeacherSubjects.includes(s.id));
   }, [subjects, isAllAccess, isTeacher, allTeacherSubjects]);
 
-  // Reverse lookup: which teacher teaches this subject (first match wins)
-  const teacherForSubject = (subjectId) => {
-    if (!subjectId) return '';
-    const sid = parseInt(subjectId, 10);
-    for (const [tid, subs] of Object.entries(teacherSubjects)) {
-      if ((subs || []).map(Number).includes(sid)) return String(tid);
+  // Teachers narrowed to the chosen subject — a teacher is offered only if
+  // that subject is in their teaching assignments. No subject -> all teachers.
+  // An already-assigned teacher stays in the list (edit case).
+  const teacherOptions = useMemo(() => {
+    const base = teachers || [];
+    const sid = parseInt(details.subject_id, 10);
+    let list = !details.subject_id ? base : base.filter(t => (teacherSubjects?.[t.id] || []).map(Number).includes(sid));
+    if (details.teacher_id && details.teacher_id !== 'none' && !list.some(t => String(t.id) === String(details.teacher_id))) {
+      const assigned = base.find(t => String(t.id) === String(details.teacher_id));
+      if (assigned) list = [assigned, ...list];
     }
-    return '';
-  };
+    return list;
+  }, [teachers, teacherSubjects, details.subject_id, details.teacher_id]);
 
-  // Subject change -> auto-select teacher (still editable afterwards)
+  const noTeacherForSubject = useMemo(() => {
+    if (!details.subject_id) return false;
+    const sid = parseInt(details.subject_id, 10);
+    return !(teachers || []).some(t => (teacherSubjects?.[t.id] || []).map(Number).includes(sid));
+  }, [teachers, teacherSubjects, details.subject_id]);
+
+  // Subject change -> drop a now-incompatible teacher (keep the "No Teacher" choice).
   const handleSubjectChange = (val) => {
-    setDetails(d => ({ ...d, subject_id: val, teacher_id: teacherForSubject(val) || d.teacher_id }));
+    setDetails(d => {
+      const next = { ...d, subject_id: val };
+      if (d.teacher_id && d.teacher_id !== 'none' && val && !(teacherSubjects?.[parseInt(d.teacher_id, 10)] || []).map(Number).includes(parseInt(val, 10))) {
+        next.teacher_id = '';
+      }
+      return next;
+    });
   };
 
   // Class change -> clear subject + teacher (Homework behaviour)
@@ -178,6 +194,7 @@ export default function ExamEditor({ examToEdit, onFinish }) {
   const handleSave = async () => {
     if (!details.title.trim()) return alert('Title is required.');
     if (!details.class_id) return alert('Pick a class.');
+    if (!details.teacher_id) return alert('Pick a teacher (or choose No Teacher).');
     if (questions.length === 0) return alert('Add at least one question.');
 
     for (const q of questions) {
@@ -206,7 +223,7 @@ export default function ExamEditor({ examToEdit, onFinish }) {
         class_id: parseInt(details.class_id, 10),
         section: details.section.trim() || null,
         subject_id: details.subject_id ? parseInt(details.subject_id, 10) : null,
-        teacher_id: details.teacher_id ? parseInt(details.teacher_id, 10) : null,
+        teacher_id: (details.teacher_id && details.teacher_id !== 'none') ? parseInt(details.teacher_id, 10) : null,
         time_limit_mins: parseInt(details.time_limit_mins, 10) || 0,
         status: details.status,
         created_by: user.id,
@@ -327,18 +344,21 @@ export default function ExamEditor({ examToEdit, onFinish }) {
             </div>
           </FormField>
 
-          <FormField label="Teacher">
+          <FormField label="Teacher" required>
             <div className="relative">
               <select value={details.teacher_id} onChange={e => setDetails({ ...details, teacher_id: e.target.value })}
-                className={`${inputCls} appearance-none pr-8 cursor-pointer`}>
-                <option value="">- Optional -</option>
-                {teachers.map(t => (
+                className={`${inputCls} appearance-none pr-8 cursor-pointer`} required>
+                <option value="" disabled>Select Teacher</option>
+                <option value="none">No Teacher</option>
+                {teacherOptions.map(t => (
                   <option key={t.id} value={t.id}>{t.name}</option>
                 ))}
               </select>
               <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
-            <p className="text-[11px] text-zinc-400 mt-1">Auto-fills from the subject; you can override.</p>
+            {noTeacherForSubject
+              ? <p className="text-[11px] text-amber-600 mt-1">No teacher is assigned to this subject yet. Assign it on the teacher's profile, or leave as No Teacher.</p>
+              : <p className="text-[11px] text-zinc-400 mt-1">Pick a subject first to see only that subject's teachers.</p>}
           </FormField>
 
           <FormField label="Status">

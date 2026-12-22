@@ -4403,7 +4403,7 @@ app.get('/api/admin/exams/student/:studentId', async (req, res) => {
 
         const [rows] = await db.execute(
             `SELECT e.id AS exam_id, e.title, e.description, e.time_limit_mins, e.total_marks,
-                    e.class_id, e.section, e.status AS exam_status, e.created_at,
+                    e.class_id, e.section, e.teacher_id, e.status AS exam_status, e.created_at,
                     c.className, sub.name AS subject_name,
                     cu.name AS created_by_name, t.name AS teacher_name,
                     (SELECT COUNT(*) FROM online_exam_questions q WHERE q.exam_id = e.id) AS question_count,
