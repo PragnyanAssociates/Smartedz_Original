@@ -85,6 +85,8 @@ export default function ManageLogin() {
     }
   }, [activeTab, canOrderMenu, canSeeActivity]);
 
+  // Activity Logs lives beside the User Guide in the header (not in the tab
+  // row), so the tab list stays about configuration screens.
   const tabs = [
     { id: 'users',       label: 'Users',          icon: Users },
     { id: 'roles',       label: 'Roles',          icon: ShieldCheck },
@@ -97,7 +99,6 @@ export default function ManageLogin() {
     { id: 'inactive',    label: 'Inactive',       icon: UserX },
     { id: 'downloads',   label: 'Downloads',      icon: Download },
     { id: 'subscription',label: 'Subscription',   icon: CreditCard },
-    ...(canSeeActivity ? [{ id: 'activity', label: 'Activity Logs', icon: Activity }] : []),
   ];
   const tabProps = { data, fetchData, user };
 
@@ -111,12 +112,24 @@ export default function ManageLogin() {
             Manage users, roles, classes, and core academic settings.
           </p>
         </div>
-        {fullAccess && (
-          <button onClick={() => setHelp(true)}
-            className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-500 hover:text-primary ring-1 ring-zinc-200 px-2.5 py-1.5 rounded-md hover:bg-zinc-50 transition-colors shrink-0 self-start sm:self-auto">
-            <HelpCircle className="size-3.5" /> User Guide
-          </button>
-        )}
+        <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+          {canSeeActivity && (
+            <button onClick={() => selectTab('activity')}
+              className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1.5 rounded-md transition-colors ${
+                activeTab === 'activity'
+                  ? 'bg-primary text-white ring-1 ring-primary shadow-sm'
+                  : 'text-zinc-500 hover:text-primary ring-1 ring-zinc-200 hover:bg-zinc-50'
+              }`}>
+              <Activity className="size-3.5" /> Activity Logs
+            </button>
+          )}
+          {fullAccess && (
+            <button onClick={() => setHelp(true)}
+              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-500 hover:text-primary ring-1 ring-zinc-200 px-2.5 py-1.5 rounded-md hover:bg-zinc-50 transition-colors">
+              <HelpCircle className="size-3.5" /> User Guide
+            </button>
+          )}
+        </div>
       </header>
       {/* Segmented Tabs (Matches Timetable style) */}
       <div className="flex items-center gap-2 mb-8 border-b border-zinc-200 pb-4 overflow-x-auto custom-scrollbar w-full">

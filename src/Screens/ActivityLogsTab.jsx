@@ -1,9 +1,9 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { API_BASE_URL } from '../apiConfig';
 import {
   Users as UsersIcon, Clock, LogIn, LogOut, Calendar as CalIcon,
   ChevronLeft, ChevronRight, ChevronDown, User, Loader2, Circle, Wifi, WifiOff,
-  ArrowLeft, UserX, X as XIcon
+  ArrowLeft, UserX, X as XIcon, Search
 } from 'lucide-react';
 
 // =====================================================================
@@ -121,6 +121,23 @@ function userDetailLine(fullUser, role, maps) {
   }
   return '';
 }
+// Overview row filter: name/roll search + (students only) class + section.
+function userMatches(u, opt) {
+  const id = String(u.user_id != null ? u.user_id : u.id);
+  const fu = opt.maps.usersById[id];
+  const q = (opt.search || '').trim().toLowerCase();
+  if (q) {
+    const name = (u.name || '').toLowerCase();
+    const roll = String((fu && fu.roll_no) || '').toLowerCase();
+    if (!name.includes(q) && !(opt.isStudentRole && roll.includes(q))) return false;
+  }
+  if (opt.isStudentRole && (opt.classFilter || opt.sectionFilter)) {
+    const c = fu ? opt.maps.classesById[fu.class_id] : null;
+    if (opt.classFilter && String((c && c.className) || '') !== opt.classFilter) return false;
+    if (opt.sectionFilter && String((c && c.section) || '') !== opt.sectionFilter) return false;
+  }
+  return true;
+}
 function buildMaps(data) {
   const classesById = {}; (data.classes || []).forEach(c => { classesById[c.id] = c; });
   const subjectsById = {}; (data.subjects || []).forEach(s => { subjectsById[s.id] = s; });
@@ -128,7 +145,8 @@ function buildMaps(data) {
   return { classesById, subjectsById, usersById, teacherSubjects: data.teacherSubjects || {} };
 }
 
-const EMPTY_TOTALS = { logins: 0, active_seconds: 0, users: 0, online_now: 0 };
+const EMPTY_TOTALS = { logins: 0, active_seconds: 0, actions: 0, users: 0, online_now: 0 };
+const REFRESH_MS = 15000;   // silent auto-refresh interval
 
 // ---- shared bits ----------------------------------------------------
 function Avatar({ pic, size = 'size-9', onClick }) {
@@ -319,6 +337,12 @@ export default function ActivityLogsTab({ data, user }) {
 
   const [person, setPerson] = useState(null);
   const [listTab, setListTab] = useState('online');
+  const [userSearch, setUserSearch] = useState('');
+  const [classFilter, setClassFilter] = useState('');
+  const [sectionFilter, setSectionFilter] = useState('');
+  const isStudentRole = /student/i.test(roleTab);
+  useEffect(() => { setClassFilter(''); setSectionFilter(''); setUserSearch(''); }, [roleTab]);
+  useEffect(() => { setSectionFilter(''); }, [classFilter]);
 
   const range = useMemo(() => {
     if (period === 'daily')   return { from: selectedDate, to: selectedDate };
@@ -330,17 +354,29 @@ export default function ActivityLogsTab({ data, user }) {
 
   const [summary, setSummary] = useState({ users: [], totals: EMPTY_TOTALS });
   const [loading, setLoading] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const lastKeyRef = useRef('');
+  useEffect(() => {
+    const id = setInterval(() => setRefreshTick(t => t + 1), REFRESH_MS);
+    return () => clearInterval(id);
+  }, []);
 
   useEffect(() => {
     if (!instId || !range.from || !range.to || person) return;
-    let alive = true; setLoading(true);
+    // Spinner only on a real change (period / role); the 15s auto-refresh
+    // updates the data silently so it feels live without a flash.
+    const key = `${instId}|${range.from}|${range.to}|${roleQS}`;
+    const silent = key === lastKeyRef.current;
+    lastKeyRef.current = key;
+    let alive = true;
+    if (!silent) setLoading(true);
     fetch(`${API_BASE_URL}/admin/activity/summary/${instId}?from=${range.from}&to=${range.to}${roleQS}`)
       .then(r => r.json())
       .then(d => { if (alive) setSummary(d && d.totals ? d : { users: [], totals: EMPTY_TOTALS }); })
       .catch(() => {})
-      .finally(() => { if (alive) setLoading(false); });
+      .finally(() => { if (alive && !silent) setLoading(false); });
     return () => { alive = false; };
-  }, [instId, range.from, range.to, roleQS, person]);
+  }, [instId, range.from, range.to, roleQS, person, refreshTick]);
 
   const t = summary.totals || EMPTY_TOTALS;
 
@@ -365,6 +401,7 @@ export default function ActivityLogsTab({ data, user }) {
         return {
           user_id: u.id, name: u.name, role: u.role, profile_pic: u.profile_pic,
           logins: s ? s.logins : 0, active_seconds: s ? s.active_seconds : 0,
+          actions: s ? s.actions : 0,
           last_ended: s ? s.last_ended : null, last_seen: s ? s.last_seen : null,
           hadSession: !!s
         };
@@ -378,6 +415,25 @@ export default function ActivityLogsTab({ data, user }) {
 
   const offlineCount = offlineList.length;
 
+  // Class / section options (students only) and the filtered lists.
+  const classNames = useMemo(() => {
+    const set = new Set();
+    (data.classes || []).forEach(c => { if (c.className) set.add(String(c.className)); });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }, [data.classes]);
+  const sectionOptions = useMemo(() => {
+    if (!classFilter) return [];
+    const set = new Set();
+    (data.classes || []).forEach(c => { if (String(c.className) === classFilter && c.section) set.add(String(c.section)); });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  }, [data.classes, classFilter]);
+
+  const fopt = { search: userSearch, isStudentRole, classFilter, sectionFilter, maps };
+  const onlineShown = useMemo(() => onlineList.filter(u => userMatches(u, fopt)),
+    [onlineList, userSearch, isStudentRole, classFilter, sectionFilter, maps]);
+  const offlineShown = useMemo(() => offlineList.filter(u => userMatches(u, fopt)),
+    [offlineList, userSearch, isStudentRole, classFilter, sectionFilter, maps]);
+
   if (person) {
     return <PersonActivity instId={instId} person={person} data={data} onBack={() => setPerson(null)} />;
   }
@@ -389,8 +445,8 @@ export default function ActivityLogsTab({ data, user }) {
     : `${fmtDateLong(customFrom)} – ${fmtDateLong(customTo)}`;
 
   const listTabs = [
-    { key: 'online',  label: 'Online', count: onlineList.length },
-    { key: 'offline', label: 'Offline', count: offlineCount }
+    { key: 'online',  label: 'Online', count: onlineShown.length },
+    { key: 'offline', label: 'Offline', count: offlineShown.length }
   ];
 
   const RoleBit = ({ u }) => {
@@ -430,27 +486,61 @@ export default function ActivityLogsTab({ data, user }) {
       </div>
 
       <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-hidden">
-        <div className="flex items-center gap-1 px-2 pt-2 border-b border-zinc-100">
-          {listTabs.map(lt => (
-            <button key={lt.key} onClick={() => setListTab(lt.key)}
-              className={`px-3 py-2 text-xs font-semibold rounded-t-md whitespace-nowrap transition-colors ${
-                listTab === lt.key ? 'text-primary border-b-2 border-primary -mb-px' : 'text-zinc-500 hover:text-zinc-700'
-              }`}>
-              {lt.label} <span className="text-[10px] text-zinc-400 tabular-nums">({lt.count})</span>
-            </button>
-          ))}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 px-2 pt-2 border-b border-zinc-100">
+          <div className="flex items-center gap-1">
+            {listTabs.map(lt => (
+              <button key={lt.key} onClick={() => setListTab(lt.key)}
+                className={`px-3 py-2 text-xs font-semibold rounded-t-md whitespace-nowrap transition-colors ${
+                  listTab === lt.key ? 'text-primary border-b-2 border-primary -mb-px' : 'text-zinc-500 hover:text-zinc-700'
+                }`}>
+                {lt.label} <span className="text-[10px] text-zinc-400 tabular-nums">({lt.count})</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="sm:ml-auto flex items-center gap-2 flex-wrap pb-2 sm:pb-0">
+            {isStudentRole && classNames.length > 0 && (
+              <>
+                <div className="relative">
+                  <select value={classFilter} onChange={e => setClassFilter(e.target.value)}
+                    className="h-8 bg-white border border-zinc-200 rounded-md pl-2.5 pr-7 text-xs text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 appearance-none cursor-pointer">
+                    <option value="">All classes</option>
+                    {classNames.map(c => <option key={c} value={c}>{c}</option>)}
+                  </select>
+                  <ChevronDown className="size-3.5 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+                {sectionOptions.length > 0 && (
+                  <div className="relative">
+                    <select value={sectionFilter} onChange={e => setSectionFilter(e.target.value)}
+                      className="h-8 bg-white border border-zinc-200 rounded-md pl-2.5 pr-7 text-xs text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 appearance-none cursor-pointer">
+                      <option value="">All sections</option>
+                      {sectionOptions.map(s => <option key={s} value={s}>Sec {s}</option>)}
+                    </select>
+                    <ChevronDown className="size-3.5 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+                )}
+              </>
+            )}
+            <div className="relative">
+              <Search className="size-3.5 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input value={userSearch} onChange={e => setUserSearch(e.target.value)}
+                placeholder={isStudentRole ? 'Search name / roll...' : 'Search name...'}
+                className="h-8 w-44 sm:w-52 bg-white border border-zinc-200 rounded-md pl-8 pr-2.5 text-xs text-zinc-700 placeholder:text-zinc-400 outline-none focus:ring-2 focus:ring-primary/20" />
+            </div>
+          </div>
         </div>
 
         {loading ? (
           <div className="h-40 flex items-center justify-center"><Loader2 className="animate-spin size-6 text-primary" /></div>
         ) : listTab === 'online' ? (
-          onlineList.length === 0 ? (
-            <p className="px-4 py-8 text-center text-xs text-zinc-400 italic">Nobody is in the app right now.</p>
+          onlineShown.length === 0 ? (
+            <p className="px-4 py-8 text-center text-xs text-zinc-400 italic">{onlineList.length === 0 ? 'Nobody is in the app right now.' : 'No one matches your search / filters.'}</p>
           ) : (
             <div className="divide-y divide-zinc-100 max-h-[30rem] overflow-y-auto custom-scrollbar">
-              {onlineList.map(u => (
+              {onlineShown.map((u, i) => (
                 <button key={u.user_id} onClick={() => openPerson(u)}
                   className="w-full text-left px-4 py-3 flex items-center gap-3 hover:bg-zinc-50/60 transition-colors">
+                  <span className="w-6 shrink-0 text-[11px] text-zinc-400 tabular-nums text-right">{i + 1}</span>
                   <Avatar pic={u.profile_pic} />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
@@ -463,6 +553,8 @@ export default function ActivityLogsTab({ data, user }) {
                       <span className="text-zinc-300">·</span>
                       <span className="inline-flex items-center gap-1"><Clock className="size-3" /> {fmtDur(u.active_seconds)} in app</span>
                       <span className="text-zinc-300">·</span>
+                      <span className="font-medium text-zinc-600">{u.actions || 0} action{(u.actions || 0) === 1 ? '' : 's'}</span>
+                      <span className="text-zinc-300">·</span>
                       <span>last active {fmtTime(u.last_seen)}</span>
                     </div>
                   </div>
@@ -472,13 +564,14 @@ export default function ActivityLogsTab({ data, user }) {
             </div>
           )
         ) : (
-          offlineList.length === 0 ? (
-            <p className="px-4 py-8 text-center text-xs text-zinc-400 italic">No offline users in this view.</p>
+          offlineShown.length === 0 ? (
+            <p className="px-4 py-8 text-center text-xs text-zinc-400 italic">{offlineList.length === 0 ? 'No offline users in this view.' : 'No one matches your search / filters.'}</p>
           ) : (
             <div className="divide-y divide-zinc-100 max-h-[30rem] overflow-y-auto custom-scrollbar">
-              {offlineList.map(u => (
+              {offlineShown.map((u, i) => (
                 <button key={u.user_id} onClick={() => openPerson(u)}
                   className="w-full text-left px-4 py-3 flex items-center gap-3 hover:bg-zinc-50/60 transition-colors">
+                  <span className="w-6 shrink-0 text-[11px] text-zinc-400 tabular-nums text-right">{i + 1}</span>
                   <Avatar pic={u.profile_pic} size="size-8" />
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2 flex-wrap">
@@ -488,7 +581,7 @@ export default function ActivityLogsTab({ data, user }) {
                     <div className="text-[11px] text-zinc-500 mt-0.5">
                       {u.hadSession ? (
                         <span className="inline-flex items-center gap-1">
-                          <LogOut className="size-3 text-red-400" /> left {fmtTime(u.last_ended || u.last_seen)} · {fmtDur(u.active_seconds)} in app
+                          <LogOut className="size-3 text-red-400" /> left {fmtTime(u.last_ended || u.last_seen)} · {fmtDur(u.active_seconds)} in app · {u.actions || 0} action{(u.actions || 0) === 1 ? '' : 's'}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-zinc-400"><UserX className="size-3" /> not logged in</span>
@@ -539,6 +632,12 @@ function PersonActivity({ instId, person, data, onBack }) {
   const [dayMap, setDayMap] = useState({});
   const [loading, setLoading] = useState(false);
   const [openSess, setOpenSess] = useState(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const lastKeyRef = useRef('');
+  useEffect(() => {
+    const id = setInterval(() => setRefreshTick(t => t + 1), REFRESH_MS);
+    return () => clearInterval(id);
+  }, []);
 
   useEffect(() => {
     if (!instId) return; let alive = true;
@@ -547,7 +646,7 @@ function PersonActivity({ instId, person, data, onBack }) {
       .then(d => { if (alive) setTotals(d && d.totals ? d.totals : EMPTY_TOTALS); })
       .catch(() => {});
     return () => { alive = false; };
-  }, [instId, range.from, range.to, uqs]);
+  }, [instId, range.from, range.to, uqs, refreshTick]);
 
   useEffect(() => {
     if (!instId || period === 'daily') return; let alive = true;
@@ -557,17 +656,24 @@ function PersonActivity({ instId, person, data, onBack }) {
       .then(d => { if (!alive) return; const m = {}; (Array.isArray(d) ? d : []).forEach(b => { m[b.date] = b; }); setDayMap(m); })
       .catch(() => {});
     return () => { alive = false; };
-  }, [instId, calYear, calMonth, uqs, period]);
+  }, [instId, calYear, calMonth, uqs, period, refreshTick]);
 
   useEffect(() => {
-    if (!instId) return; let alive = true; setLoading(true); setOpenSess(null);
+    if (!instId) return;
+    // Silent on the 15s auto-refresh — only spin and collapse on a real
+    // change, so an expanded session stays open while data refreshes live.
+    const key = `${range.from}|${range.to}|${uqs}`;
+    const silent = key === lastKeyRef.current;
+    lastKeyRef.current = key;
+    let alive = true;
+    if (!silent) { setLoading(true); setOpenSess(null); }
     fetch(`${API_BASE_URL}/admin/activity/day/${instId}?from=${range.from}&to=${range.to}${uqs}`)
       .then(r => r.json())
       .then(d => { if (alive) setData2(d && d.sessions ? d : { sessions: [], activities: [] }); })
       .catch(() => {})
-      .finally(() => { if (alive) setLoading(false); });
+      .finally(() => { if (alive && !silent) setLoading(false); });
     return () => { alive = false; };
-  }, [instId, range.from, range.to, uqs]);
+  }, [instId, range.from, range.to, uqs, refreshTick]);
 
   const dayGroups = useMemo(() => {
     const groups = {};

@@ -25300,7 +25300,9 @@ app.post('/api/smarty/cache/clear', async (req, res) => {
 
 const ACT_RETENTION_DAYS = 90;      // auto-prune anything older than this
 const ACT_IDLE_MINUTES   = 5;       // no ping for this long -> session closed at last_seen
-const ACT_ONLINE_SECONDS = 60;      // "online now" = open session seen within this window
+const ACT_ONLINE_SECONDS = 90;      // "online now" = open session seen within this window
+                                    // (wide enough that a background / throttled
+                                    //  tab doesn't flicker offline on a tab switch)
 const IST = '+05:30';               // group days in IST regardless of server TZ
 
 // Self-heal the tables at boot (safe to run every start).
@@ -25479,15 +25481,33 @@ app.get('/api/admin/activity/summary/:instId', async (req, res) => {
               ORDER BY active_seconds DESC, u.name ASC`,
             [instId, from, to, ...sc.params]
         );
+        // Actions (create / edit / delete) per user in the range. The
+        // sign-in / sign-out markers are not counted as actions.
+        const scA = activityScope(req.query, 'a.user_id');
+        const [actRows] = await db.execute(
+            `SELECT a.user_id AS uid, COUNT(*) AS actions
+               FROM user_activity_log a JOIN users u ON u.id = a.user_id
+              WHERE a.institutionId = ?
+                AND DATE(CONVERT_TZ(a.created_at, '+00:00', '${IST}')) BETWEEN ? AND ?
+                AND a.verb NOT IN ('Signed in', 'Signed out')
+                ${scA.clause}
+              GROUP BY a.user_id`,
+            [instId, from, to, ...scA.params]
+        );
+        const actById = {};
+        actRows.forEach(r => { actById[r.uid] = Number(r.actions); });
+
         const users = rows.map(r => ({
             ...r, online: Number(r.online) === 1,
-            active_seconds: Number(r.active_seconds), logins: Number(r.logins)
+            active_seconds: Number(r.active_seconds), logins: Number(r.logins),
+            actions: actById[r.user_id] || 0
         }));
         const totals = users.reduce((t, r) => {
-            t.logins += r.logins; t.active_seconds += r.active_seconds; t.users += 1;
+            t.logins += r.logins; t.active_seconds += r.active_seconds;
+            t.actions += r.actions; t.users += 1;
             if (r.online) t.online_now += 1;
             return t;
-        }, { logins: 0, active_seconds: 0, users: 0, online_now: 0 });
+        }, { logins: 0, active_seconds: 0, actions: 0, users: 0, online_now: 0 });
         res.json({ users, totals });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
