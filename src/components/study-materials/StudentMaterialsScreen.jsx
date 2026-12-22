@@ -5,7 +5,7 @@ import { useAuth } from '../../context/AuthContext';
 import { 
   FolderOpen, Download, ExternalLink, FlaskConical, Calculator, 
   BookOpen, Languages, Activity, Book, Search, Loader2, Eye, User, Clock,
-  X, Info, FileText, LayoutGrid, List
+  X, Info, FileText, LayoutGrid, List, ChevronDown
 } from 'lucide-react';
 
 // Render a UTC timestamp (Railway stores UTC) as IST for display.
@@ -177,6 +177,7 @@ export default function StudentMaterialsScreen() {
   const [materials, setMaterials] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [query, setQuery] = useState("");
+  const [teacherFilter, setTeacherFilter] = useState("");
   const [viewingMaterial, setViewingMaterial] = useState(null);
 
   // Card is the default layout; the choice is remembered per browser.
@@ -200,16 +201,28 @@ export default function StudentMaterialsScreen() {
     }
   }, [user]);
   useEffect(() => { fetchMaterials(); }, [fetchMaterials]);
+
+  // Teacher filter options: only teachers who actually have materials here.
+  const teacherOptions = useMemo(() => {
+    const map = new Map();
+    materials.forEach(m => { if (m.teacher_id && m.teacher_name) map.set(String(m.teacher_id), m.teacher_name); });
+    return Array.from(map, ([id, name]) => ({ id, name }));
+  }, [materials]);
+
   const filteredMaterials = useMemo(() => {
-    if (!query) return materials;
-    const q = query.toLowerCase();
-    return materials.filter(m =>
-      (m.title && m.title.toLowerCase().includes(q)) ||
-      (m.subject_name && m.subject_name.toLowerCase().includes(q)) ||
-      (m.teacher_name && m.teacher_name.toLowerCase().includes(q)) ||
-      (m.uploaded_by_name && m.uploaded_by_name.toLowerCase().includes(q))
-    );
-  }, [materials, query]);
+    let list = materials;
+    if (teacherFilter) list = list.filter(m => String(m.teacher_id) === String(teacherFilter));
+    const q = query.toLowerCase().trim();
+    if (q) {
+      list = list.filter(m =>
+        (m.title && m.title.toLowerCase().includes(q)) ||
+        (m.subject_name && m.subject_name.toLowerCase().includes(q)) ||
+        (m.teacher_name && m.teacher_name.toLowerCase().includes(q)) ||
+        (m.uploaded_by_name && m.uploaded_by_name.toLowerCase().includes(q))
+      );
+    }
+    return list;
+  }, [materials, query, teacherFilter]);
   return (
     <div className="p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto space-y-4 sm:space-y-6 animate-in fade-in duration-300 flex flex-col flex-1 min-h-[calc(100vh-64px)]">
       
@@ -220,14 +233,24 @@ export default function StudentMaterialsScreen() {
         </h1>
         <p className="text-sm text-zinc-500 mt-1 max-w-[56ch]">View and access your class resources.</p>
       </header>
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
         <div className="relative w-full sm:w-72 shrink-0">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 size-4" />
           <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search materials..."
             className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-9 pr-4 text-sm outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors placeholder:text-zinc-400" />
         </div>
+        {teacherOptions.length > 0 && (
+          <div className="relative w-full sm:w-52 shrink-0">
+            <select value={teacherFilter} onChange={e => setTeacherFilter(e.target.value)}
+              className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+              <option value="">All Teachers</option>
+              {teacherOptions.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+            <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
+        )}
         {/* Card / List view toggle — card is the default */}
-        <div className="flex items-center gap-1 bg-zinc-100/80 p-1 rounded-md shrink-0 self-start sm:self-auto">
+        <div className="flex items-center gap-1 bg-zinc-100/80 p-1 rounded-md shrink-0 self-start sm:self-auto sm:ml-auto">
           <button onClick={() => setView('card')} title="Card view"
             className={`size-7 flex items-center justify-center rounded transition-colors ${
               viewMode === 'card' ? 'bg-white text-primary shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
@@ -250,7 +273,7 @@ export default function StudentMaterialsScreen() {
         ) : filteredMaterials.length === 0 ? (
           <div className="bg-white p-12 rounded-lg ring-1 ring-black/5 border-dashed text-center flex flex-col items-center">
             <FolderOpen className="size-10 text-zinc-300 mb-3" />
-            <p className="text-zinc-500 text-sm font-medium">No study materials available right now.</p>
+            <p className="text-zinc-500 text-sm font-medium">{(query.trim() || teacherFilter) ? 'No materials match your filters.' : 'No study materials available right now.'}</p>
           </div>
         ) : viewMode === 'card' ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-6">

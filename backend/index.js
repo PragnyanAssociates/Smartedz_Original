@@ -10180,8 +10180,11 @@ app.get('/api/admin/study-materials/:instId', async (req, res) => {
         let params = [instId];
 
         if (!isSystemAdmin) {
-            query += ` AND m.uploaded_by = ?`;
-            params.push(userId);
+            // A non-admin sees a material if they uploaded it OR the admin
+            // assigned it to them (teacher_id). Materials with no teacher
+            // assigned stay visible to admins and the class's students only.
+            query += ` AND (m.uploaded_by = ? OR m.teacher_id = ?)`;
+            params.push(userId, userId);
         }
         query += ` ORDER BY m.created_at DESC`;
 
@@ -10213,6 +10216,32 @@ app.get('/api/admin/study-materials/student/:studentId', async (req, res) => {
         );
         res.json(rows.map(r => ({ ...r, files: _smNormalizeFiles(r) })));
     } catch (err) { res.status(500).json({ error: err.message }); }
+});
+
+// --- 24.2b Teacher -> Subjects map (for the Add/Edit material form) ---
+//   Same idea as the Timetable: when a subject is chosen, the teacher
+//   dropdown is narrowed to teachers who actually teach that subject. The
+//   mapping is the teacher's teaching assignments (teacher_subjects), set
+//   when the teacher user is created. Returned as { teacher_id: [subject_id,...] }.
+//   On an unknown schema it returns {} so the form simply shows all teachers.
+app.get('/api/admin/study-materials/teacher-subjects/:instId', async (req, res) => {
+    const instId = req.auth.role === 'Developer' ? req.params.instId : req.auth.institutionId;
+    try {
+        const [rows] = await db.execute(`
+            SELECT ts.teacher_id, ts.subject_id
+              FROM teacher_subjects ts
+              JOIN users u ON u.id = ts.teacher_id
+             WHERE u.institutionId = ?
+        `, [instId]);
+        const map = {};
+        (Array.isArray(rows) ? rows : []).forEach(r => {
+            (map[r.teacher_id] = map[r.teacher_id] || []).push(Number(r.subject_id));
+        });
+        res.json(map);
+    } catch (err) {
+        console.warn('[teacher-subjects]', err.message);
+        res.json({});
+    }
 });
 
 // --- 24.3 Create Material (+ notify the class's students) ---

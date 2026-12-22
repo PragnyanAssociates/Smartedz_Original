@@ -188,10 +188,12 @@ export default function TeacherAdminMaterialsScreen() {
   // List filters (client-side, over the already-loaded materials). '' = All.
   const [classFilter, setClassFilter] = useState("");
   const [subjectFilter, setSubjectFilter] = useState("");
+  const [teacherFilter, setTeacherFilter] = useState("");
 
   const [dbClasses, setDbClasses] = useState([]);
   const [dbSubjects, setDbSubjects] = useState([]);
   const [dbTeachers, setDbTeachers] = useState([]);
+  const [teacherSubjects, setTeacherSubjects] = useState({});
 
   const fetchMaterialsAndData = useCallback(async () => {
     if (!user?.id || !user?.institutionId) return;
@@ -205,6 +207,11 @@ export default function TeacherAdminMaterialsScreen() {
       setDbClasses(dbData.classes || []);
       setDbSubjects(dbData.subjects || []);
       setDbTeachers((dbData.users || []).filter(u => (u.role || '').toLowerCase().includes('teacher')));
+      try {
+        const tsRes = await fetch(`${API_BASE_URL}/admin/study-materials/teacher-subjects/${user.institutionId}`);
+        const tsData = await tsRes.json();
+        setTeacherSubjects(tsData && typeof tsData === 'object' && !Array.isArray(tsData) ? tsData : {});
+      } catch (_) { setTeacherSubjects({}); }
     } catch (error) {
       console.error(error);
     } finally {
@@ -234,6 +241,7 @@ export default function TeacherAdminMaterialsScreen() {
     let list = materials;
     if (classFilter)   list = list.filter(m => String(m.class_id) === String(classFilter));
     if (subjectFilter) list = list.filter(m => String(m.subject_id) === String(subjectFilter));
+    if (teacherFilter) list = list.filter(m => String(m.teacher_id) === String(teacherFilter));
     const q = query.toLowerCase().trim();
     if (q) {
       list = list.filter(m =>
@@ -244,9 +252,9 @@ export default function TeacherAdminMaterialsScreen() {
       );
     }
     return list;
-  }, [materials, query, classFilter, subjectFilter]);
+  }, [materials, query, classFilter, subjectFilter, teacherFilter]);
 
-  const hasActiveFilter = Boolean(query.trim() || classFilter || subjectFilter);
+  const hasActiveFilter = Boolean(query.trim() || classFilter || subjectFilter || teacherFilter);
 
   return (
     <div className="w-full py-6 lg:py-8 px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 space-y-4 sm:space-y-6 animate-in fade-in duration-300 flex flex-col flex-1 min-h-[calc(100vh-64px)]">
@@ -283,6 +291,14 @@ export default function TeacherAdminMaterialsScreen() {
               className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
               <option value="">All Subjects</option>
               {dbSubjects.map(s => <option key={s.id} value={String(s.id)}>{s.name}</option>)}
+            </select>
+            <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
+          <div className="relative w-full sm:w-44">
+            <select value={teacherFilter} onChange={e => setTeacherFilter(e.target.value)}
+              className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+              <option value="">All Teachers</option>
+              {(dbTeachers || []).map(t => <option key={t.id} value={String(t.id)}>{t.name}</option>)}
             </select>
             <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
@@ -501,6 +517,7 @@ export default function TeacherAdminMaterialsScreen() {
           dbClasses={dbClasses}
           dbSubjects={dbSubjects}
           dbTeachers={dbTeachers}
+          teacherSubjects={teacherSubjects}
         />
       )}
     </div>
@@ -630,7 +647,7 @@ function MaterialViewerModal({ item, onClose }) {
 // -----------------------------------------------------------------
 // Subcomponents
 // -----------------------------------------------------------------
-const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects, dbTeachers }) => {
+const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects, dbTeachers, teacherSubjects }) => {
   const { user } = useAuth();
   const isEditMode = !!material;
   const [formData, setFormData] = useState({
@@ -653,6 +670,28 @@ const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects, d
   });
   const [isSaving, setIsSaving] = useState(false);
 
+  // Teachers narrowed to the chosen subject — same rule as the Timetable:
+  // a teacher is offered only if that subject is in their teaching
+  // assignments. No subject picked yet -> show all teachers. An already-
+  // assigned teacher stays in the list even if they no longer match (edit).
+  const teacherOptions = useMemo(() => {
+    const base = dbTeachers || [];
+    const sid = parseInt(formData.subject_id, 10);
+    let list = !formData.subject_id ? base : base.filter(t => (teacherSubjects?.[t.id] || []).includes(sid));
+    if (formData.teacher_id && !list.some(t => String(t.id) === String(formData.teacher_id))) {
+      const assigned = base.find(t => String(t.id) === String(formData.teacher_id));
+      if (assigned) list = [assigned, ...list];
+    }
+    return list;
+  }, [dbTeachers, teacherSubjects, formData.subject_id, formData.teacher_id]);
+
+  // True when a subject is chosen but no teacher is mapped to it.
+  const noTeacherForSubject = useMemo(() => {
+    if (!formData.subject_id) return false;
+    const sid = parseInt(formData.subject_id, 10);
+    return !(dbTeachers || []).some(t => (teacherSubjects?.[t.id] || []).includes(sid));
+  }, [dbTeachers, teacherSubjects, formData.subject_id]);
+
   const handleAddFiles = async (e) => {
     const picked = Array.from(e.target.files || []);
     const MAX_SIZE = 10 * 1024 * 1024;
@@ -674,7 +713,7 @@ const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects, d
 
   const handleSave = async (e) => {
     e.preventDefault();
-    if (!formData.title || !formData.class_id) return alert("Title and Class are required.");
+    if (!formData.title || !formData.class_id || !formData.subject_id) return alert("Title, Class and Subject are required.");
     setIsSaving(true);
     try {
         const url = isEditMode ? `${API_BASE_URL}/admin/study-materials/${material.id}` : `${API_BASE_URL}/admin/study-materials`;
@@ -730,10 +769,21 @@ const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects, d
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Subject</label>
+                <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider flex items-center gap-1">Subject <span className="text-red-500">*</span></label>
                 <div className="relative">
-                  <select value={formData.subject_id} onChange={e => setFormData({...formData, subject_id: e.target.value})} className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
-                    <option value="">No Subject</option>
+                  <select value={formData.subject_id}
+                    onChange={e => {
+                      const sid = e.target.value;
+                      setFormData(prev => {
+                        const next = { ...prev, subject_id: sid };
+                        if (prev.teacher_id && sid && !(teacherSubjects?.[parseInt(prev.teacher_id, 10)] || []).includes(parseInt(sid, 10))) {
+                          next.teacher_id = '';   // chosen teacher doesn't teach the new subject
+                        }
+                        return next;
+                      });
+                    }}
+                    className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors" required>
+                    <option value="" disabled>Select Subject</option>
                     {dbSubjects.map(s => (
                       <option key={s.id} value={s.id}>{s.name}</option>
                     ))}
@@ -743,16 +793,19 @@ const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects, d
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Teacher</label>
+                <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider flex items-center gap-1">Teacher <span className="text-red-500">*</span></label>
                 <div className="relative">
                   <select value={formData.teacher_id} onChange={e => setFormData({...formData, teacher_id: e.target.value})} className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
                     <option value="">No Teacher</option>
-                    {(dbTeachers || []).map(t => (
+                    {teacherOptions.map(t => (
                       <option key={t.id} value={t.id}>{t.name}</option>
                     ))}
                   </select>
                   <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
+                {noTeacherForSubject && (
+                  <p className="text-[10px] text-amber-600 leading-relaxed">No teacher is assigned to this subject yet. Assign it on the teacher's profile, or leave as No Teacher.</p>
+                )}
               </div>
 
               <div className="space-y-1.5">
