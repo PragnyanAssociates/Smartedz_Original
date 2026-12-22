@@ -419,10 +419,16 @@ app.post('/api/login', async (req, res) => {
                 const ua = (req.headers['user-agent'] || '').slice(0, 255);
                 const ip = (req.headers['x-forwarded-for'] || '').split(',')[0].trim()
                            || req.socket?.remoteAddress || null;
+                // Device name the client reports (X-Device: empty on desktop,
+                // model code on mobile-web, real model from the app) + an
+                // approximate city from the login IP. cityFromIp lives in the
+                // Activity Logs section (same index.js), so it's in scope.
+                const deviceName = (req.headers['x-device'] || '').toString().slice(0, 80) || null;
+                const city = cityFromIp(ip) || null;
                 const [sres] = await db.execute(
-                    `INSERT INTO user_sessions (institutionId, user_id, started_at, last_seen, ip, user_agent)
-                     VALUES (?, ?, NOW(), NOW(), ?, ?)`,
-                    [user.institutionId, user.id, ip, ua]
+                    `INSERT INTO user_sessions (institutionId, user_id, started_at, last_seen, ip, user_agent, device_name, city)
+                     VALUES (?, ?, NOW(), NOW(), ?, ?, ?, ?)`,
+                    [user.institutionId, user.id, ip, ua, deviceName, city]
                 );
                 session_id = sres.insertId;
                 logActivity({
@@ -25348,8 +25354,14 @@ try { geoip = require('geoip-lite'); } catch (_) { geoip = null; }
 function cityFromIp(ip) {
     if (!geoip || !ip) return '';
     const first = String(ip).split(',')[0].trim().replace(/^::ffff:/i, '');
-    try { const g = geoip.lookup(first); return (g && g.city) ? g.city : ''; }
-    catch (_) { return ''; }
+    try {
+        const g = geoip.lookup(first);
+        if (!g) return '';
+        // Prefer the city; fall back to region then country code, because the
+        // free GeoLite DB often has no city for residential IPs. Blank only
+        // when the IP is private/unlocatable (e.g. localhost during dev).
+        return g.city || g.region || g.country || '';
+    } catch (_) { return ''; }
 }
 
 // Flipped true at boot once user_sessions actually has the device_name / city

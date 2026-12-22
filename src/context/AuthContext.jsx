@@ -6,6 +6,41 @@ const AuthContext = createContext(null);
 const API_ROOT = API_BASE_URL.replace(/\/api$/, '');
 
 // ---------------------------------------------------------------------
+//  Device label the client reports (sent as  X-Device  on every /api call,
+//  stored once on the session, shown in Activity Logs).
+//
+//   • React Native Android app (WebView wrapper): the wrapper injects
+//     window.__SMARTEDZ_DEVICE__ with the real brand + model from
+//     react-native-device-info (see notes) — that always wins.
+//   • Plain mobile-web browser: filled from Client Hints (model code) when
+//     the browser exposes it.
+//   • Desktop web: stays blank, and the server falls back to the OS guessed
+//     from the User-Agent, so nothing looks empty.
+// ---------------------------------------------------------------------
+let CLIENT_DEVICE = '';
+(function primeClientDevice() {
+  try {
+    const uad = typeof navigator !== 'undefined' ? navigator.userAgentData : null;
+    if (uad && uad.getHighEntropyValues) {
+      uad.getHighEntropyValues(['model', 'platform']).then(h => {
+        const m = ((h && h.model) || '').trim();
+        const p = ((h && h.platform) || '').trim();
+        if (m) CLIENT_DEVICE = (p ? `${p} ${m}` : m);   // e.g. "Android 2201116PG"
+      }).catch(() => {});
+    }
+  } catch (_) { /* no Client Hints — fine */ }
+})();
+
+function currentDevice() {
+  try {
+    if (typeof window !== 'undefined' && window.__SMARTEDZ_DEVICE__) {
+      return String(window.__SMARTEDZ_DEVICE__).slice(0, 80);
+    }
+  } catch (_) {}
+  return CLIENT_DEVICE ? CLIENT_DEVICE.slice(0, 80) : '';
+}
+
+// ---------------------------------------------------------------------
 //  Token interceptor (installed once, app-wide)
 //
 //  Every request that goes to OUR backend automatically gets the login
@@ -38,6 +73,8 @@ function installFetchInterceptor() {
       if (tok && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${tok}`);
       const sid = localStorage.getItem('smartedz_session_id');
       if (sid && !headers.has('X-Session-Id')) headers.set('X-Session-Id', sid);
+      const dev = currentDevice();
+      if (dev && !headers.has('X-Device')) headers.set('X-Device', dev);
       init = { ...init, headers };
     }
 
