@@ -25477,7 +25477,7 @@ function activityLogger(req, res, next) {
         const m = req.method;
         if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return next();
         const p = req.path || req.originalUrl || '';
-        if (/\/presence\/(ping|logout)\b/.test(p)) return next();   // handled elsewhere
+        if (/\/presence\/(ping|logout|location)\b/.test(p)) return next();   // handled elsewhere
         if (/\/login\b/.test(p)) return next();                     // logged at login
         if (/\/admin\/activity\b/.test(p)) return next();           // the log's own reads
         if (/\/fcm\b|\/(push|device)-?token\b/.test(p)) return next(); // push-token plumbing, not a user action
@@ -25523,6 +25523,26 @@ app.post('/api/presence/logout', async (req, res) => {
         if (req.auth.institutionId) {
             logActivity({ institutionId: req.auth.institutionId, user_id: req.auth.userId,
                 session_id: sid, verb: 'Signed out', module: 'Auth', method: 'POST', path: '/api/presence/logout' });
+        }
+        res.json({ success: true });
+    } catch (err) { res.json({ success: false }); }
+});
+
+// --- A.1b  Accurate location — client sends the GPS-derived city --------
+//   IP geolocation is only ISP-accurate (often a neighbouring city). After
+//   login the browser asks the user for permission, resolves its real city,
+//   and posts it here to overwrite the IP guess on this session. Best-effort:
+//   if the user denies permission, the IP city simply stays.
+app.post('/api/presence/location', async (req, res) => {
+    try {
+        if (!req.auth || !req.auth.userId) return res.json({ success: true });
+        const sid = req.headers['x-session-id'] || req.body.session_id || null;
+        const city = (req.body.city || '').toString().trim().slice(0, 80);
+        if (sid && city) {
+            await db.execute(
+                `UPDATE user_sessions SET city = ? WHERE id = ? AND user_id = ?`,
+                [city, sid, req.auth.userId]
+            );
         }
         res.json({ success: true });
     } catch (err) { res.json({ success: false }); }

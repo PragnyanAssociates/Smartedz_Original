@@ -41,6 +41,47 @@ function currentDevice() {
 }
 
 // ---------------------------------------------------------------------
+//  Accurate location (one-time, with the user's permission)
+//
+//  IP geolocation only knows the ISP's city (often a neighbouring town).
+//  Right after login we ask the browser for the device's real location,
+//  turn the coordinates into a city with a free, keyless reverse-geocoder
+//  (BigDataCloud — the call runs in the user's browser, not our server),
+//  and post that city to overwrite the IP guess on this session.
+//
+//  Fully best-effort: no geolocation support, a denied permission, or any
+//  network error just leaves the IP-based city in place.
+// ---------------------------------------------------------------------
+function captureAccurateLocation(sessionId) {
+  try {
+    if (typeof navigator === 'undefined' || !navigator.geolocation || !sessionId) return;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        (async () => {
+          try {
+            const { latitude, longitude } = pos.coords;
+            const r = await fetch(
+              `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${latitude}&longitude=${longitude}&localityLanguage=en`
+            );
+            const g = await r.json();
+            const city = String(g.city || g.locality || g.principalSubdivision || '').trim();
+            if (!city) return;
+            // The fetch interceptor adds the token + X-Session-Id automatically.
+            fetch(`${API_BASE_URL}/presence/location`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ session_id: sessionId, city })
+            }).catch(() => {});
+          } catch (_) { /* reverse-geocode failed — keep the IP city */ }
+        })();
+      },
+      () => { /* permission denied / unavailable — keep the IP city */ },
+      { enableHighAccuracy: false, timeout: 10000, maximumAge: 600000 }
+    );
+  } catch (_) {}
+}
+
+// ---------------------------------------------------------------------
 //  Token interceptor (installed once, app-wide)
 //
 //  Every request that goes to OUR backend automatically gets the login
@@ -147,8 +188,14 @@ export function AuthProvider({ children }) {
     persistUser(newUser);
     localStorage.setItem('smartedz_token', newToken);
     try {
-      if (newSessionId) localStorage.setItem('smartedz_session_id', String(newSessionId));
-      else localStorage.removeItem('smartedz_session_id');
+      if (newSessionId) {
+        localStorage.setItem('smartedz_session_id', String(newSessionId));
+        // Ask for the real location once, right after sign-in, and update the
+        // session's city with it (best-effort — denial keeps the IP city).
+        captureAccurateLocation(newSessionId);
+      } else {
+        localStorage.removeItem('smartedz_session_id');
+      }
     } catch (_) { /* ignore */ }
   };
 
