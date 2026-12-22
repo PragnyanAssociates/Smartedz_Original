@@ -25335,6 +25335,28 @@ const ACT_ONLINE_SECONDS = 90;      // "online now" = open session seen within t
                                     //  tab doesn't flicker offline on a tab switch)
 const IST = '+05:30';               // group days in IST regardless of server TZ
 
+// Offline IP -> city lookup (no external call). Loaded lazily so a missing
+// package can never crash the server — city simply stays blank until you
+// `npm install geoip-lite`.
+let geoip = null;
+try { geoip = require('geoip-lite'); } catch (_) { geoip = null; }
+
+// Approximate city from a stored IP. Handles "a, b" forwarded lists and the
+// IPv6-mapped "::ffff:1.2.3.4" form. City-level only; blank when unknown
+// (private IP, VPN, or the lookup misses). On mobile data this can resolve to
+// the carrier's gateway city rather than the user's exact city.
+function cityFromIp(ip) {
+    if (!geoip || !ip) return '';
+    const first = String(ip).split(',')[0].trim().replace(/^::ffff:/i, '');
+    try { const g = geoip.lookup(first); return (g && g.city) ? g.city : ''; }
+    catch (_) { return ''; }
+}
+
+// Flipped true at boot once user_sessions actually has the device_name / city
+// columns, so the SELECTs below never reference a column that a not-yet-
+// migrated DB is missing (which would 500 instead of degrading gracefully).
+let SESS_EXTRA_COLS = false;
+
 // Self-heal the tables at boot (safe to run every start).
 (async () => {
     try {
@@ -25348,6 +25370,8 @@ const IST = '+05:30';               // group days in IST regardless of server TZ
             end_reason VARCHAR(16) NULL,
             ip VARCHAR(64) NULL,
             user_agent VARCHAR(255) NULL,
+            device_name VARCHAR(80) NULL,
+            city VARCHAR(80) NULL,
             KEY idx_sess (institutionId, user_id, started_at),
             KEY idx_sess_open (institutionId, ended_at, last_seen)
         )`);
@@ -25369,6 +25393,12 @@ const IST = '+05:30';               // group days in IST regardless of server TZ
         const addIdx = async (sql) => { try { await db.execute(sql); } catch (_) {} };
         await addIdx(`ALTER TABLE user_sessions ADD INDEX idx_sess_day (institutionId, started_at)`);
         await addIdx(`ALTER TABLE user_activity_log ADD INDEX idx_act_day (institutionId, created_at)`);
+        // Device name (sent by the app) + city (from the login IP). ADD COLUMN
+        // has no IF NOT EXISTS, so ignore "duplicate column". The probe then
+        // confirms both columns exist before the feed is allowed to read them.
+        await addIdx(`ALTER TABLE user_sessions ADD COLUMN device_name VARCHAR(80) NULL`);
+        await addIdx(`ALTER TABLE user_sessions ADD COLUMN city VARCHAR(80) NULL`);
+        try { await db.execute(`SELECT device_name, city FROM user_sessions LIMIT 0`); SESS_EXTRA_COLS = true; } catch (_) {}
     } catch (e) { console.warn('[activity init]', e.message); }
 })();
 
@@ -25611,9 +25641,14 @@ app.get('/api/admin/activity/day/:instId', async (req, res) => {
         const toDay = useRange ? to : date;
         const [uStart, uEnd] = istDayToUtcBounds(fromDay, toDay);
         const scS = activityScope(req.query, 's.user_id');
+        // device_name / city are only selected once the migration has added
+        // them (SESS_EXTRA_COLS), so an un-migrated DB degrades to UA + live
+        // GeoIP instead of erroring on an unknown column.
+        const sessExtra = SESS_EXTRA_COLS ? 's.device_name, s.city, ' : '';
         const [sessions] = await db.execute(
             `SELECT s.id, s.user_id, u.name AS user_name, u.role, u.profile_pic,
                     s.started_at, s.ended_at, s.last_seen, s.end_reason, s.user_agent,
+                    ${sessExtra}s.ip,
                     TIMESTAMPDIFF(SECOND, s.started_at, COALESCE(s.ended_at, s.last_seen)) AS active_seconds,
                     (s.ended_at IS NULL AND s.last_seen > (NOW() - INTERVAL ${ACT_ONLINE_SECONDS} SECOND)) AS online
                FROM user_sessions s JOIN users u ON u.id = s.user_id
@@ -25635,7 +25670,18 @@ app.get('/api/admin/activity/day/:instId', async (req, res) => {
             [instId, uStart, uEnd, ...scA.params]
         );
         res.json({
-            sessions: sessions.map(s => ({ ...s, online: Number(s.online) === 1, active_seconds: Number(s.active_seconds || 0) })),
+            sessions: sessions.map(s => {
+                // Prefer the city stored at login; otherwise derive it live from
+                // the stored IP. Strip the raw IP from the response either way.
+                const { ip, ...rest } = s;
+                return {
+                    ...rest,
+                    online: Number(s.online) === 1,
+                    active_seconds: Number(s.active_seconds || 0),
+                    device: (s.device_name && String(s.device_name).trim()) || null,
+                    city: (s.city && String(s.city).trim()) || cityFromIp(ip)
+                };
+            }),
             activities
         });
     } catch (err) { res.status(500).json({ error: err.message }); }

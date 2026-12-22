@@ -69,6 +69,14 @@ const deviceOf = (ua) => {
   if (/linux/.test(s)) return 'Linux';
   return 'Browser';
 };
+// What to show on a session row: the real device name the app sent (e.g.
+// "Xiaomi M2102 / Poco") when present, else the OS guessed from the UA; then
+// the approximate city when we have one. "Device · City".
+const deviceLine = (s) => {
+  const dev = (s.device && String(s.device).trim()) || deviceOf(s.user_agent);
+  const city = s.city && String(s.city).trim();
+  return city ? `${dev} · ${city}` : dev;
+};
 const verbColor = (verb) => {
   if (verb === 'Created') return 'bg-emerald-50 text-emerald-700 ring-emerald-600/20';
   if (verb === 'Updated') return 'bg-amber-50 text-amber-700 ring-amber-600/20';
@@ -307,7 +315,7 @@ function SessionRow({ s, acts, openForced, open, onToggle, resolve }) {
           <span className="inline-flex items-center gap-1 font-medium text-zinc-800"><LogIn className="size-3.5 text-emerald-500" /> {fmtTime(s.started_at)}</span>
           <span className="inline-flex items-center gap-1"><LogOut className="size-3.5 text-red-400" /> {s.ended_at ? fmtTime(s.ended_at) : (s.online ? 'active now' : fmtTime(s.last_seen))}</span>
           <span className="inline-flex items-center gap-1"><Clock className="size-3.5 text-zinc-400" /> {fmtDur(s.active_seconds)}</span>
-          <span className="text-zinc-400">{deviceOf(s.user_agent)}</span>
+          <span className="text-zinc-400">{deviceLine(s)}</span>
           {s.end_reason === 'idle' && <span className="text-[10px] text-amber-500">(auto-closed)</span>}
         </div>
         <span className="shrink-0 inline-flex items-center gap-1 text-[11px] font-medium text-primary">
