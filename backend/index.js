@@ -25369,6 +25369,62 @@ function cityFromIp(ip) {
 // migrated DB is missing (which would 500 instead of degrading gracefully).
 let SESS_EXTRA_COLS = false;
 
+// ---------------------------------------------------------------------
+//  Device marketing names (model code -> "Brand Marketing name")
+//
+//  A phone reports only its model CODE (e.g. "2602BPC18I"), never the
+//  marketing name ("Poco X8 Pro"). Google publishes a public CSV mapping
+//  every Android model code to its retail brand + marketing name; we fetch
+//  it once at boot into memory and use it to prettify the stored device
+//  string. Best-effort: if the download fails or a code isn't listed, the
+//  raw code (or OS label) is shown unchanged.
+// ---------------------------------------------------------------------
+const DEVICE_NAMES = new Map();   // MODEL CODE (upper-case) -> "Brand Marketing"
+(function loadDeviceNames() {
+    try {
+        require('https').get('https://storage.googleapis.com/play_public/supported_devices.csv', (resp) => {
+            if (resp.statusCode !== 200) { resp.resume(); return; }
+            const chunks = [];
+            resp.on('data', c => chunks.push(c));
+            resp.on('end', () => {
+                try {
+                    // Google ships this file as UTF-16LE.
+                    const lines = Buffer.concat(chunks).toString('utf16le').split(/\r?\n/);
+                    // Columns: Retail Branding, Marketing Name, Device, Model.
+                    // Marketing Name may contain commas, so take Model as the
+                    // LAST field and the brand as the first.
+                    for (let i = 1; i < lines.length; i++) {
+                        const parts = lines[i].split(',');
+                        if (parts.length < 4) continue;
+                        const brand = parts[0].trim();
+                        const model = parts[parts.length - 1].trim();
+                        const marketing = parts.slice(1, parts.length - 2).join(',').trim();
+                        if (!model) continue;
+                        const nice = `${brand} ${marketing}`.replace(/\s+/g, ' ').trim();
+                        if (nice) DEVICE_NAMES.set(model.toUpperCase(), nice);
+                    }
+                    console.log(`[device names] loaded ${DEVICE_NAMES.size} models`);
+                } catch (e) { console.warn('[device names parse]', e.message); }
+            });
+        }).on('error', (e) => { console.warn('[device names fetch]', e.message); });
+    } catch (e) { console.warn('[device names]', e.message); }
+})();
+
+// "Android 2602BPC18I" -> "Xiaomi Poco X8 Pro" when the code is known.
+// Unknown codes and desktop OS labels (Windows / Mac) pass through unchanged.
+function prettyDevice(dev) {
+    if (!dev) return dev || null;
+    const s = String(dev).trim();
+    const direct = DEVICE_NAMES.get(s.toUpperCase());
+    if (direct) return direct;
+    const tokens = s.split(/\s+/);
+    for (let i = tokens.length - 1; i >= 0; i--) {
+        const hit = DEVICE_NAMES.get(tokens[i].toUpperCase());
+        if (hit) return hit;
+    }
+    return s;
+}
+
 // Self-heal the tables at boot (safe to run every start).
 (async () => {
     try {
@@ -25710,7 +25766,7 @@ app.get('/api/admin/activity/day/:instId', async (req, res) => {
                     ...rest,
                     online: Number(s.online) === 1,
                     active_seconds: Number(s.active_seconds || 0),
-                    device: (s.device_name && String(s.device_name).trim()) || null,
+                    device: prettyDevice((s.device_name && String(s.device_name).trim()) || null),
                     city: (s.city && String(s.city).trim()) || cityFromIp(ip)
                 };
             }),

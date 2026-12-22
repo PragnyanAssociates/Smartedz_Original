@@ -81,6 +81,18 @@ function captureAccurateLocation(sessionId) {
   } catch (_) {}
 }
 
+// Prompt for location at most once per session id — so a page reload (where
+// the user is restored from storage and login() never runs) still asks, but
+// we don't nag on every reload. Runs on fresh login AND on session restore.
+function runLocationCapture(sessionId) {
+  if (!sessionId) return;
+  try {
+    if (localStorage.getItem('smartedz_geo_sid') === String(sessionId)) return;
+    localStorage.setItem('smartedz_geo_sid', String(sessionId));
+  } catch (_) {}
+  captureAccurateLocation(sessionId);
+}
+
 // ---------------------------------------------------------------------
 //  Token interceptor (installed once, app-wide)
 //
@@ -154,6 +166,9 @@ export function AuthProvider({ children }) {
       try {
         setUser(JSON.parse(savedUser));
         setToken(savedToken);
+        // Already-signed-in user (restored from storage): still ask for the
+        // real location once for this session, since login() didn't run.
+        runLocationCapture(localStorage.getItem('smartedz_session_id'));
       } catch { /* ignore parse error */ }
     }
 
@@ -192,7 +207,7 @@ export function AuthProvider({ children }) {
         localStorage.setItem('smartedz_session_id', String(newSessionId));
         // Ask for the real location once, right after sign-in, and update the
         // session's city with it (best-effort — denial keeps the IP city).
-        captureAccurateLocation(newSessionId);
+        runLocationCapture(newSessionId);
       } else {
         localStorage.removeItem('smartedz_session_id');
       }
