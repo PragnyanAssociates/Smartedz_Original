@@ -25676,11 +25676,40 @@ app.get('/api/admin/activity/summary/:instId', async (req, res) => {
         const totals = users.reduce((t, r) => {
             t.logins += r.logins; t.active_seconds += r.active_seconds;
             t.actions += r.actions; t.users += 1;
-            if (r.online) t.online_now += 1;      // distinct PEOPLE online
             t.devices_now += r.open_now;          // total open sessions (devices)
             return t;
         }, { logins: 0, active_seconds: 0, actions: 0, users: 0, online_now: 0, devices_now: 0 });
-        res.json({ users, totals });
+
+        // Who is online RIGHT NOW — read from the SAME user_presence heartbeat
+        // the Dashboard's "Users Online" uses, with the same window, so the two
+        // counts always agree. This is range-independent: a user who is pinging
+        // now counts as online even if their session started on an earlier day
+        // (the old session-range check is what made Activity show fewer).
+        const presWin = (typeof ONLINE_WINDOW_SECONDS === 'number' && ONLINE_WINDOW_SECONDS > 0)
+            ? ONLINE_WINDOW_SECONDS : 30;
+        const scP = activityScope(req.query, 'p.user_id');
+        let online = [];
+        try {
+            // Return the online people as FULL rows (name/role/photo come from the
+            // join), so the client builds the online LIST from this exact set —
+            // never by intersecting with a separate user list that could miss
+            // someone. List, count and the Dashboard therefore always agree.
+            const [presRows] = await db.execute(
+                `SELECT p.user_id, p.last_seen, u.name, u.role, u.profile_pic
+                   FROM user_presence p JOIN users u ON u.id = p.user_id
+                  WHERE p.institutionId = ?
+                    AND p.last_seen > (NOW() - INTERVAL ${presWin} SECOND)
+                    ${scP.clause}`,
+                [instId, ...scP.params]
+            );
+            online = presRows.map(r => ({
+                user_id: r.user_id, last_seen: r.last_seen,
+                name: r.name, role: r.role, profile_pic: r.profile_pic
+            }));
+        } catch (_) { online = []; }   // presence table missing -> no online set
+        totals.online_now = online.length;   // distinct PEOPLE online (matches Dashboard)
+
+        res.json({ users, totals, online });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });
 

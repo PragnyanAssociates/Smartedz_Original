@@ -208,7 +208,8 @@ function buildMaps(data) {
 }
 
 const EMPTY_TOTALS = { logins: 0, active_seconds: 0, actions: 0, users: 0, online_now: 0, devices_now: 0 };
-const REFRESH_MS = 15000;   // silent auto-refresh interval
+const REFRESH_MS = 8000;   // silent auto-refresh interval — matches the Dashboard's
+                           // 8s "Users Online" poll so the two counts stay in step
 
 // Natural, number-aware compare (so "Class 2" sorts before "Class 10"),
 // matching the Class tab.
@@ -500,7 +501,20 @@ export default function ActivityLogsTab({ data, user }) {
     return m;
   }, [summary.users]);
 
-  const onlineList = useMemo(() => summary.users.filter(u => u.online), [summary.users]);
+  // Online = the presence rows themselves (the SAME source + role scope as the
+  // Dashboard's "Users Online"). The list is built straight from this set, so
+  // the count and the list can never disagree, and both match the Dashboard.
+  // Session stats (logins / time / actions / devices) are merged in where the
+  // person had a session in the selected range; 0 otherwise (online ≠ in-range).
+  const onlineList = useMemo(() => (summary.online || []).map(o => {
+    const s = summaryById.get(String(o.user_id));
+    return {
+      user_id: o.user_id, name: o.name, role: o.role, profile_pic: o.profile_pic,
+      logins: s ? s.logins : 0, active_seconds: s ? s.active_seconds : 0,
+      actions: s ? s.actions : 0, open_now: s ? s.open_now : 0,
+      last_seen: (s && s.last_seen) || o.last_seen || null, online: true
+    };
+  }), [summary.online, summaryById]);
   const onlineIds = useMemo(() => new Set(onlineList.map(u => String(u.user_id))), [onlineList]);
 
   const offlineList = useMemo(() => {
@@ -524,6 +538,8 @@ export default function ActivityLogsTab({ data, user }) {
   }, [scopedActive, onlineIds, summaryById]);
 
   const offlineCount = offlineList.length;
+  const onlineCount = onlineList.length;                                   // people online now
+  const devicesNow = onlineList.reduce((n, u) => n + (u.open_now || 0), 0); // their open devices
 
   // Classes come from the Class tab data, ordered by the school's saved
   // Ascending / Descending direction (same source as the Class tab), so the
@@ -612,8 +628,8 @@ export default function ActivityLogsTab({ data, user }) {
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
         <Card icon={Wifi} tone="emerald"
-          label={!loading && t.devices_now > t.online_now ? `Online · ${t.devices_now} devices` : 'Online now'}
-          value={loading ? '—' : t.online_now} />
+          label={!loading && devicesNow > onlineCount ? `Online · ${devicesNow} devices` : 'Online now'}
+          value={loading ? '—' : onlineCount} />
         <Card icon={WifiOff} tone="zinc" label="Offline" value={loading ? '—' : offlineCount} />
         <Card icon={LogIn} tone="primary" label="Logins" value={loading ? '—' : t.logins} />
         <Card icon={Clock} tone="amber" label="Time in app" value={loading ? '—' : fmtDur(t.active_seconds)} />
