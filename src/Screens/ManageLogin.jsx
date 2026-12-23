@@ -22,7 +22,7 @@ import ActivityLogsTab from './ActivityLogsTab';
 const MODULE_NAME = 'Manage Logins';
 
 export default function ManageLogin() {
-  const { user } = useAuth();
+  const { user, token } = useAuth();
   const permissions = usePermissions();
   const can = permissions?.can;
   const isAllAccess = !!permissions?.isAllAccess;
@@ -32,18 +32,25 @@ export default function ManageLogin() {
   // The guide is written for whoever actually sets the school up.
   const fullAccess = isAllAccess || (canEdit && canDelete);
 
-  // Remember the chosen tab for this browser session, so a refresh — or
-  // coming back to this module from another one — lands on the same tab
-  // instead of snapping back to Users. A fresh login (new session) starts
-  // clean on Users.
+  // Remember the chosen tab, scoped to THIS login (token) AND THIS institute
+  // (institutionId). So: a refresh or coming back from another module restores
+  // the tab; a fresh login starts clean on Users; and signing into a different
+  // institute in the same browser never inherits the previous institute's tab.
   const TAB_KEY = 'smartedz:manageLogins:activeTab';
+  const tabMatches = (saved) =>
+    saved && saved.tab && saved.token === token &&
+    String(saved.instId) === String(user?.institutionId);
   const [activeTab, setActiveTab] = useState(() => {
-    try { return sessionStorage.getItem(TAB_KEY) || 'users'; } catch (_) { return 'users'; }
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(TAB_KEY) || 'null');
+      if (tabMatches(saved)) return saved.tab;
+    } catch (_) {}
+    return 'users';
   });
   const selectTab = useCallback((id) => {
     setActiveTab(id);
-    try { sessionStorage.setItem(TAB_KEY, id); } catch (_) {}
-  }, []);
+    try { sessionStorage.setItem(TAB_KEY, JSON.stringify({ token, instId: user?.institutionId, tab: id })); } catch (_) {}
+  }, [token, user]);
   const [help, setHelp] = useState(false);
   const [data, setData] = useState({
     users: [], roles: [], classes: [], academicYears: [], subjects: [],
@@ -75,15 +82,9 @@ export default function ManageLogin() {
   // If a restored tab is one this user can't see (e.g. Menu Settings for a
   // non-Super-Admin), fall back to Users so the content area is never blank.
   useEffect(() => {
-    if (activeTab === 'menu-order' && !canOrderMenu) {
-      setActiveTab('users');
-      try { sessionStorage.setItem(TAB_KEY, 'users'); } catch (_) {}
-    }
-    if (activeTab === 'activity' && !canSeeActivity) {
-      setActiveTab('users');
-      try { sessionStorage.setItem(TAB_KEY, 'users'); } catch (_) {}
-    }
-  }, [activeTab, canOrderMenu, canSeeActivity]);
+    if (activeTab === 'menu-order' && !canOrderMenu) selectTab('users');
+    if (activeTab === 'activity' && !canSeeActivity) selectTab('users');
+  }, [activeTab, canOrderMenu, canSeeActivity, selectTab]);
 
   // Activity Logs lives beside the User Guide in the header (not in the tab
   // row), so the tab list stays about configuration screens.
