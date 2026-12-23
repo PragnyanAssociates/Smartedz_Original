@@ -33,6 +33,7 @@ import Library from '../components/Library/Library';
 import Support from './Support';
 import Smarty from '../components/Smarty/Smarty';
 import SmartyAdmin from '../components/Smarty/SmartyAdmin';
+import LocationNudge from './LocationNudge';
 
 import { PermissionsProvider, usePermissions } from './PermissionsContext';
 import { useAuth } from '../context/AuthContext';
@@ -219,6 +220,8 @@ function DashboardShell() {
       </div>
       {/* Smarty floats over every module; its buttons switch tabs via setActiveTab */}
       <Smarty onNavigate={setActiveTab} />
+      {/* Nudges users whose location is blocked / undecided to enable exact city */}
+      <LocationNudge />
     </div>
   );
 }

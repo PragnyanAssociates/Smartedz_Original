@@ -25638,7 +25638,10 @@ app.get('/api/admin/activity/summary/:instId', async (req, res) => {
                     COALESCE(SUM(TIMESTAMPDIFF(SECOND, s.started_at, COALESCE(s.ended_at, s.last_seen))), 0) AS active_seconds,
                     MAX(s.last_seen) AS last_seen,
                     MAX(s.ended_at)  AS last_ended,
-                    MAX(s.ended_at IS NULL AND s.last_seen > (NOW() - INTERVAL ${ACT_ONLINE_SECONDS} SECOND)) AS online
+                    MAX(s.ended_at IS NULL AND s.last_seen > (NOW() - INTERVAL ${ACT_ONLINE_SECONDS} SECOND)) AS online,
+                    -- How many of this user's sessions are open right now (i.e.
+                    -- how many devices they're currently signed in on).
+                    SUM(s.ended_at IS NULL AND s.last_seen > (NOW() - INTERVAL ${ACT_ONLINE_SECONDS} SECOND)) AS open_now
                FROM user_sessions s
                JOIN users u ON u.id = s.user_id
               WHERE s.institutionId = ?
@@ -25667,14 +25670,16 @@ app.get('/api/admin/activity/summary/:instId', async (req, res) => {
         const users = rows.map(r => ({
             ...r, online: Number(r.online) === 1,
             active_seconds: Number(r.active_seconds), logins: Number(r.logins),
+            open_now: Number(r.open_now) || 0,   // devices signed in right now
             actions: actById[r.user_id] || 0
         }));
         const totals = users.reduce((t, r) => {
             t.logins += r.logins; t.active_seconds += r.active_seconds;
             t.actions += r.actions; t.users += 1;
-            if (r.online) t.online_now += 1;
+            if (r.online) t.online_now += 1;      // distinct PEOPLE online
+            t.devices_now += r.open_now;          // total open sessions (devices)
             return t;
-        }, { logins: 0, active_seconds: 0, actions: 0, users: 0, online_now: 0 });
+        }, { logins: 0, active_seconds: 0, actions: 0, users: 0, online_now: 0, devices_now: 0 });
         res.json({ users, totals });
     } catch (err) { res.status(500).json({ error: err.message }); }
 });

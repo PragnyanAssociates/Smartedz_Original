@@ -207,7 +207,7 @@ function buildMaps(data) {
   return { classesById, subjectsById, usersById, teacherSubjects: data.teacherSubjects || {} };
 }
 
-const EMPTY_TOTALS = { logins: 0, active_seconds: 0, actions: 0, users: 0, online_now: 0 };
+const EMPTY_TOTALS = { logins: 0, active_seconds: 0, actions: 0, users: 0, online_now: 0, devices_now: 0 };
 const REFRESH_MS = 15000;   // silent auto-refresh interval
 
 // Natural, number-aware compare (so "Class 2" sorts before "Class 10"),
@@ -351,23 +351,45 @@ function SessionRow({ s, acts, openForced, open, onToggle, resolve }) {
   );
 }
 
-function DayCard({ group, sessionActs, openForced, openSess, setOpenSess, resolve }) {
+// A day block. In monthly/custom it's COLLAPSIBLE (one day open at a time) so
+// the list stays short instead of a long scroll — each day shows a "View more"
+// toggle. In daily it's always open (sessionsOpenForced shows the actions too).
+function DayCard({ group, sessionActs, resolve, collapsible = false, expanded = true,
+                   onToggleDay, sessionsOpenForced = false, openSess, setOpenSess }) {
   const sessions = [...group.sessions].sort((a, b) => (msOf(b.started_at) || 0) - (msOf(a.started_at) || 0));
+  const showSessions = !collapsible || expanded;
+  const headerCls = `w-full px-4 py-2.5 ${showSessions ? 'border-b border-zinc-100' : ''} bg-zinc-50/50 flex items-center justify-between gap-2`;
+  const Head = collapsible ? (
+    <button type="button" onClick={onToggleDay} className={`${headerCls} text-left hover:bg-zinc-100/60 transition-colors`}>
+      <span className="text-sm font-semibold text-zinc-900">{fmtDateLong(group.date)}</span>
+      <span className="flex items-center gap-2 text-[11px] text-zinc-500 shrink-0">
+        <span>{group.sessions.length} login{group.sessions.length === 1 ? '' : 's'} · {fmtDur(group.seconds)} in app</span>
+        <span className="inline-flex items-center gap-1 font-semibold text-primary">
+          {expanded ? 'View less' : 'View more'}
+          <ChevronDown className={`size-4 transition-transform ${expanded ? 'rotate-180' : ''}`} />
+        </span>
+      </span>
+    </button>
+  ) : (
+    <div className={headerCls}>
+      <span className="text-sm font-semibold text-zinc-900">{fmtDateLong(group.date)}</span>
+      <span className="text-[11px] text-zinc-500">
+        {group.sessions.length} login{group.sessions.length === 1 ? '' : 's'} · {fmtDur(group.seconds)} in app
+      </span>
+    </div>
+  );
   return (
     <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-hidden">
-      <div className="px-4 py-2.5 border-b border-zinc-100 bg-zinc-50/50 flex items-center justify-between">
-        <span className="text-sm font-semibold text-zinc-900">{fmtDateLong(group.date)}</span>
-        <span className="text-[11px] text-zinc-500">
-          {group.sessions.length} login{group.sessions.length === 1 ? '' : 's'} · {fmtDur(group.seconds)} in app
-        </span>
-      </div>
-      <div className="divide-y divide-zinc-100">
-        {sessions.map(s => (
-          <SessionRow key={s.id} s={s} acts={sessionActs[s.id] || []}
-            openForced={openForced} open={openSess === s.id} resolve={resolve}
-            onToggle={() => setOpenSess(openSess === s.id ? null : s.id)} />
-        ))}
-      </div>
+      {Head}
+      {showSessions && (
+        <div className="divide-y divide-zinc-100">
+          {sessions.map(s => (
+            <SessionRow key={s.id} s={s} acts={sessionActs[s.id] || []}
+              openForced={sessionsOpenForced} open={openSess === s.id} resolve={resolve}
+              onToggle={() => setOpenSess(openSess === s.id ? null : s.id)} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -589,7 +611,9 @@ export default function ActivityLogsTab({ data, user }) {
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3">
-        <Card icon={Wifi} tone="emerald" label="Online now" value={loading ? '—' : t.online_now} />
+        <Card icon={Wifi} tone="emerald"
+          label={!loading && t.devices_now > t.online_now ? `Online · ${t.devices_now} devices` : 'Online now'}
+          value={loading ? '—' : t.online_now} />
         <Card icon={WifiOff} tone="zinc" label="Offline" value={loading ? '—' : offlineCount} />
         <Card icon={LogIn} tone="primary" label="Logins" value={loading ? '—' : t.logins} />
         <Card icon={Clock} tone="amber" label="Time in app" value={loading ? '—' : fmtDur(t.active_seconds)} />
@@ -664,6 +688,12 @@ export default function ActivityLogsTab({ data, user }) {
                       <span className="inline-flex items-center gap-1"><Clock className="size-3" /> {fmtDur(u.active_seconds)} in app</span>
                       <span className="text-zinc-300">·</span>
                       <span className="font-medium text-zinc-600">{u.actions || 0} action{(u.actions || 0) === 1 ? '' : 's'}</span>
+                      {u.open_now > 1 && (
+                        <>
+                          <span className="text-zinc-300">·</span>
+                          <span className="font-semibold text-emerald-600">{u.open_now} devices</span>
+                        </>
+                      )}
                       <span className="text-zinc-300">·</span>
                       <span>last active {fmtTime(u.last_seen)}</span>
                     </div>
@@ -743,6 +773,8 @@ function PersonActivity({ instId, person, data, aliasMap, onBack }) {
   const [dayMap, setDayMap] = useState({});
   const [loading, setLoading] = useState(false);
   const [openSess, setOpenSess] = useState(null);
+  const [openDay, setOpenDay] = useState(null);     // which day block is enlarged
+  const userPickedRef = useRef(false);              // did the user choose the open day?
   const [refreshTick, setRefreshTick] = useState(0);
   const lastKeyRef = useRef('');
   useEffect(() => {
@@ -825,7 +857,22 @@ function PersonActivity({ instId, person, data, aliasMap, onBack }) {
 
   const daysActive = dayGroups.length;
   const isOnline = Number(totals.online_now) > 0;
-  const pickDay = (iso) => { setSelectedDate(iso); setPeriod('daily'); };
+
+  // Clicking a calendar date enlarges THAT day in place — it no longer jumps to
+  // the Daily tab. "View more" on a block enlarges that day. One day is open at
+  // a time, so the list stays compact instead of an endless scroll.
+  const pickDay = (iso) => { userPickedRef.current = true; setSelectedDate(iso); setOpenDay(iso); };
+  const toggleDay = (iso) => { userPickedRef.current = true; setOpenDay(cur => (cur === iso ? null : iso)); };
+  // Reset the auto-default when switching period (daily / monthly / custom).
+  useEffect(() => { userPickedRef.current = false; }, [period]);
+  // Until the user picks, default-open the selected date (if it has data) else
+  // the most recent day. Guarded so the 15s refresh never collapses their pick.
+  useEffect(() => {
+    if (userPickedRef.current) return;
+    if (!dayGroups.length) { setOpenDay(null); return; }
+    const sel = dayGroups.find(g => g.date === selectedDate);
+    setOpenDay(sel ? selectedDate : dayGroups[0].date);
+  }, [dayGroups, selectedDate]);
 
   const leading = firstWeekday(calYear, calMonth);
   const total = daysInMonth(calYear, calMonth);
@@ -860,11 +907,11 @@ function PersonActivity({ instId, person, data, aliasMap, onBack }) {
           return (
             <button key={iso} onClick={() => pickDay(iso)}
               title={has ? `${b.logins} login${b.logins === 1 ? '' : 's'} · ${b.activities} action${b.activities === 1 ? '' : 's'}` : 'No activity'}
-              className={`aspect-square rounded-md text-xs font-semibold flex flex-col items-center justify-center transition-all ring-1 ${
-                isSel ? 'ring-2 ring-primary scale-[1.03] ' : 'ring-transparent '
+              className={`aspect-square rounded-md text-xs font-semibold flex flex-col items-center justify-center transition-colors ${
+                isSel ? 'ring-1 ring-zinc-900 ' : 'ring-1 ring-transparent '
               }${
                 has ? 'bg-emerald-500 text-white hover:bg-emerald-600'
-                    : 'bg-zinc-50 text-zinc-400 hover:bg-zinc-100 ring-zinc-100'
+                    : 'bg-zinc-50 text-zinc-400 hover:bg-zinc-100'
               }`}>
               <span>{d}</span>
               {isToday && <span className={`mt-0.5 size-1 rounded-full ${has ? 'bg-white/80' : 'bg-primary'}`} />}
@@ -875,21 +922,36 @@ function PersonActivity({ instId, person, data, aliasMap, onBack }) {
     </div>
   );
 
-  const DayList = (
-    loading ? (
-      <div className="h-40 flex items-center justify-center bg-white rounded-lg ring-1 ring-black/5"><Loader2 className="animate-spin size-6 text-primary" /></div>
-    ) : dayGroups.length === 0 ? (
-      <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm p-10 text-center">
-        <p className="text-sm text-zinc-500 font-medium">No logins {period === 'daily' ? 'on this day' : 'in this period'}.</p>
-      </div>
-    ) : (
-      <div className="space-y-3">
-        {dayGroups.map(g => (
-          <DayCard key={g.date} group={g} sessionActs={sessionActs} resolve={resolve}
-            openForced={period === 'daily'} openSess={openSess} setOpenSess={setOpenSess} />
-        ))}
-      </div>
-    )
+  const Spinner = (
+    <div className="h-40 flex items-center justify-center bg-white rounded-lg ring-1 ring-black/5"><Loader2 className="animate-spin size-6 text-primary" /></div>
+  );
+  const Empty = (
+    <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm p-10 text-center">
+      <p className="text-sm text-zinc-500 font-medium">No logins {period === 'daily' ? 'on this day' : 'in this period'}.</p>
+    </div>
+  );
+
+  // Daily: the single day, fully open with its actions (unchanged — "daily is good").
+  const DailyList = loading ? Spinner : dayGroups.length === 0 ? Empty : (
+    <div className="space-y-3">
+      {dayGroups.map(g => (
+        <DayCard key={g.date} group={g} sessionActs={sessionActs} resolve={resolve}
+          collapsible={false} expanded sessionsOpenForced
+          openSess={openSess} setOpenSess={setOpenSess} />
+      ))}
+    </div>
+  );
+
+  // Monthly / Custom: compact day blocks, one enlarged at a time via "View more".
+  const BlockList = loading ? Spinner : dayGroups.length === 0 ? Empty : (
+    <div className="space-y-3">
+      {dayGroups.map(g => (
+        <DayCard key={g.date} group={g} sessionActs={sessionActs} resolve={resolve}
+          collapsible expanded={openDay === g.date} onToggleDay={() => toggleDay(g.date)}
+          sessionsOpenForced={false}
+          openSess={openSess} setOpenSess={setOpenSess} />
+      ))}
+    </div>
   );
 
   return (
@@ -920,12 +982,15 @@ function PersonActivity({ instId, person, data, aliasMap, onBack }) {
       <PeriodControls {...{ period, setPeriod, selectedDate, setSelectedDate, calYear, calMonth, stepMonth, customFrom, setCustomFrom, customTo, setCustomTo }} />
 
       {period === 'daily' ? (
-        DayList
-      ) : (
+        DailyList
+      ) : period === 'monthly' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-start">
           <div className="lg:col-span-5">{Calendar}</div>
-          <div className="lg:col-span-7">{DayList}</div>
+          <div className="lg:col-span-7">{BlockList}</div>
         </div>
+      ) : (
+        // Custom: no calendar — just the day blocks for the chosen range.
+        BlockList
       )}
 
       {zoom && <Lightbox src={person.profile_pic} name={person.name} onClose={() => setZoom(false)} />}
