@@ -465,7 +465,7 @@ function AssignmentList({ user, canManage, onOpenSubmissions }) {
                   <div className="flex items-center gap-1.5">
                     <button onClick={() => onOpenSubmissions(it)}
                       className="h-8 px-3 bg-white border border-zinc-200 text-zinc-700 hover:text-primary hover:border-primary/30 hover:bg-primary/5 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors">
-                      <Eye className="size-3.5" /> Submissions
+                      <Eye className="size-3.5" /> view
                     </button>
                     {canManage && (
                       <>
