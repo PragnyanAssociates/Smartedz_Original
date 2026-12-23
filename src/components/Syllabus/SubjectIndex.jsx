@@ -82,7 +82,8 @@ export default function SubjectIndex({ syllabus, canEdit, onBack, onOpenPeriods 
   }, [syllabus, chapters, loadAll]);
 
   return (
-    <div className="w-full py-6 lg:py-8 px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 space-y-4 sm:space-y-6 animate-in fade-in duration-300 flex flex-col flex-1 min-h-[calc(100vh-64px)]">
+    <div style={{ paddingBottom: '2.5rem' }}
+      className="w-full pt-6 lg:pt-8 px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 space-y-4 sm:space-y-6 animate-in fade-in duration-300 flex flex-col flex-1 min-h-[calc(100vh-64px)]">
       <div className="flex items-center">
         <button onClick={onBack}
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-500 hover:text-zinc-900 transition-colors w-fit">

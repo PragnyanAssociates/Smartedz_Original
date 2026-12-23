@@ -354,7 +354,7 @@ export default function AdmissionsScreen() {
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 mb-2 sm:mb-0">
         <header className="flex flex-col">
           <h1 className="text-xl font-semibold text-zinc-900 tracking-tight flex items-center gap-2">
-            <GraduationCap className="text-primary size-5" /> Admission
+            <GraduationCap className="text-primary size-5" /> Admissions
           </h1>
           <p className="text-sm text-zinc-500 mt-1 max-w-[60ch]">Enter applications in Pending, then Approve or Reject them — all by academic year.</p>
         </header>

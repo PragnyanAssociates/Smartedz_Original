@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { API_BASE_URL } from '../../apiConfig';
 import {
-  Plus, Edit, Trash2, X, Loader2, RefreshCw, BarChart3, BookOpen, ChevronDown, Save,
+  Plus, Edit, Trash2, X, Loader2, BarChart3, BookOpen, ChevronDown, Save,
   HelpCircle, ShieldCheck, Layers, Library as LibraryIcon, Search
 } from 'lucide-react';
 import { fmtDate } from './SyllabusUtils';
@@ -312,7 +312,8 @@ export default function SyllabusManagement({
   };
 
   return (
-    <div className="w-full py-6 lg:py-8 px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 space-y-4 sm:space-y-6 animate-in fade-in duration-300 flex flex-col flex-1 min-h-[calc(100vh-64px)]">
+    <div style={{ paddingBottom: '2.5rem' }}
+      className="w-full pt-6 lg:pt-8 px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 space-y-4 sm:space-y-6 animate-in fade-in duration-300 flex flex-col flex-1 min-h-[calc(100vh-64px)]">
 
       <header className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-2 sm:mb-0">
         <div className="flex flex-col">
@@ -421,12 +422,6 @@ export default function SyllabusManagement({
                   <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
               </div>
-
-              <button onClick={() => { loadTypes(); load(); }} disabled={loading}
-                className="h-9 px-4 bg-white border border-zinc-200 text-zinc-700 hover:bg-zinc-50 rounded-md text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-colors w-full sm:w-auto shrink-0">
-                {loading ? <Loader2 className="size-3.5 animate-spin" /> : <RefreshCw className="size-3.5" />}
-                Refresh
-              </button>
 
               <div className="relative w-full sm:w-48 shrink-0">
                 <select value={filterSubject} onChange={e => setFilterSubject(e.target.value)}
