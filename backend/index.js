@@ -15783,10 +15783,20 @@ app.get('/api/transport/class-students/:institutionId', async (req, res) => {
   try {
     const yearId = await resolveYearId(req.params.institutionId);
     const params = [req.params.institutionId];
-    let sql = `SELECT id, name, roll_no, class_id FROM users
-                WHERE institutionId = ? AND LOWER(role) LIKE '%student%'
-                  AND LOWER(COALESCE(status,'active')) = 'active'`;
-    if (class_id) { sql += ' AND class_id = ?'; params.push(class_id); }
+    // current_route_* tell the UI if a student is already on a route, so it can
+    // flag that assigning them elsewhere will MOVE them (one route per student).
+    let sql = `SELECT u.id, u.name, u.roll_no, u.class_id,
+                 (SELECT rs.route_id FROM transport_route_students rs
+                    WHERE rs.student_id = u.id AND rs.institutionId = u.institutionId
+                    ORDER BY rs.id DESC LIMIT 1) AS current_route_id,
+                 (SELECT r.route_name FROM transport_route_students rs
+                    JOIN transport_routes r ON r.id = rs.route_id
+                    WHERE rs.student_id = u.id AND rs.institutionId = u.institutionId
+                    ORDER BY rs.id DESC LIMIT 1) AS current_route_name
+                 FROM users u
+                WHERE u.institutionId = ? AND LOWER(u.role) LIKE '%student%'
+                  AND LOWER(COALESCE(u.status,'active')) = 'active'`;
+    if (class_id) { sql += ' AND u.class_id = ?'; params.push(class_id); }
     const [rows] = await db.execute(sql, params);
     rows.sort((a, b) => {
       const ra = parseInt(a.roll_no, 10), rb = parseInt(b.roll_no, 10);
@@ -16074,10 +16084,17 @@ app.post('/api/transport/route-students', async (req, res) => {
   try {
     const yearId = await resolveYearId(institutionId);
     for (const sid of student_ids) {
+      // A student may belong to only ONE route at a time. Remove any existing
+      // assignment first (on this route or on another), so assigning a student
+      // who is already on a different route MOVES them here instead of leaving
+      // them on two routes at once.
+      await db.execute(
+        'DELETE FROM transport_route_students WHERE institutionId = ? AND student_id = ?',
+        [institutionId, sid]
+      );
       await db.execute(
         `INSERT INTO transport_route_students (institutionId, academic_year_id, route_id, student_id, pickup_point_id, drop_point_id, created_by, created_by_name)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE pickup_point_id = VALUES(pickup_point_id), drop_point_id = VALUES(drop_point_id)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         [institutionId, yearId ?? null, route_id, sid, pickup_point_id ?? null, drop_point_id ?? null, userId ?? null, userName ?? null]
       );
     }
@@ -16958,6 +16975,7 @@ app.get('/api/transport/service-export/:institutionId', async (req, res) => {
     if (!res.headersSent) res.status(500).json({ error: err.message }); else res.end();
   }
 });
+
 
 
 

@@ -86,6 +86,12 @@ export default function AssignStudents({ user, canEdit, canDelete }) {
     // without both, so never save an assignment that is missing either one.
     if (!pickupPt) return alert('Select a pickup point.');
     if (!dropPt) return alert('Select a drop point.');
+    // A student can be on only one route. Anyone picked who is already on a
+    // different route will be MOVED here - confirm before doing that.
+    const movers = students.filter(s => picked.has(s.id) && s.current_route_id && String(s.current_route_id) !== String(routeId));
+    if (movers.length && !window.confirm(
+      `${movers.length} selected student${movers.length > 1 ? 's are' : ' is'} already on another route and will be moved to this route. Continue?`
+    )) return;
     setSaving(true);
     try {
       const res = await fetch(`${API_BASE_URL}/transport/route-students`, {
@@ -167,14 +173,23 @@ export default function AssignStudents({ user, canEdit, canDelete }) {
                         <div className="h-24 flex items-center justify-center"><div className="size-6 border-4 border-zinc-200 border-t-primary rounded-full animate-spin" /></div>
                       ) : filteredStudents.length ? filteredStudents.map(s => {
                         const already = assignedIds.has(s.id);
+                        // Already on a DIFFERENT route? Picking them will move them here.
+                        const onOther = !already && s.current_route_id && String(s.current_route_id) !== String(routeId);
                         const on = picked.has(s.id);
                         return (
                           <button key={s.id} onClick={() => !already && toggle(s.id)} disabled={already}
                             className={`w-full flex items-center gap-3 px-3 py-2 text-left transition-colors ${already ? 'opacity-50 cursor-not-allowed' : 'hover:bg-zinc-50'}`}>
                             <span className={`size-4 rounded border flex items-center justify-center shrink-0 transition-colors ${on ? 'bg-primary border-primary' : 'border-zinc-300 bg-white'}`}>{on && <Check className="size-3 text-white" />}</span>
                             <span className="text-[11px] font-semibold text-zinc-400 w-8 tabular-nums">{s.roll_no || '-'}</span>
-                            <span className="text-sm text-zinc-800 flex-1">{s.name}</span>
-                            {already && <span className="text-[10px] text-zinc-400">assigned</span>}
+                            <span className="text-sm text-zinc-800 flex-1 truncate">{s.name}</span>
+                            {already ? (
+                              <span className="text-[10px] text-zinc-400 shrink-0">assigned</span>
+                            ) : onOther ? (
+                              <span title={`Currently on ${s.current_route_name || 'another route'} - assigning will move them here`}
+                                className="text-[10px] font-semibold text-amber-700 bg-amber-50 ring-1 ring-inset ring-amber-600/20 px-1.5 py-0.5 rounded-full shrink-0 whitespace-nowrap max-w-[120px] truncate">
+                                on {s.current_route_name || 'another route'}
+                              </span>
+                            ) : null}
                           </button>
                         );
                       }) : <p className="px-3 py-6 text-center text-xs text-zinc-400 italic">No students in this class.</p>}
