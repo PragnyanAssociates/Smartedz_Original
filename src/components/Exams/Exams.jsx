@@ -53,7 +53,7 @@ export default function Exams() {
 
       {/* Header */}
       <header className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 mb-2 sm:mb-6">
-        <div className="flex flex-col text-center sm:text-left">
+        <div className="flex flex-col text-left">
           <h1 className="text-xl font-semibold text-zinc-900 tracking-tight">Exams</h1>
           <p className="text-sm text-zinc-500 mt-1 max-w-[56ch]">
             {isStudent
@@ -61,7 +61,7 @@ export default function Exams() {
               : 'Publish schedules and create online assessments.'}
           </p>
         </div>
-        <ExamsHelp topic={helpTopic} canManage={isStudent ? false : canManage} className="self-center sm:self-start" />
+        <ExamsHelp topic={helpTopic} canManage={isStudent ? false : canManage} className="self-start" />
       </header>
 
       {/* Navigation Controls Wrapper */}

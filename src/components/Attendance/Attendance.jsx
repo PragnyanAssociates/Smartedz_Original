@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   GraduationCap, Users as UsersIcon, UserCog, ClipboardCheck, History,
-  Search, ChevronLeft, ChevronDown, BarChart3, CalendarCheck, CalendarX,
+  Search, ChevronLeft, ChevronRight, ChevronDown, BarChart3, CalendarCheck, CalendarX,
   CalendarRange, List, PieChart, HelpCircle, X, ShieldCheck, AlertTriangle,
   SlidersHorizontal
 } from 'lucide-react';
@@ -741,8 +741,9 @@ function HistoryPicker({ category, role = null, label, academicYearId, yearName 
                           </span>
                         </td>
                         <td className="px-5 py-4 text-right">
-                          <span className="text-xs font-semibold text-primary opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">
-                            View Details
+                          {/* Always visible on touch screens (no hover there); hover-reveal on desktop. */}
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-primary opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity whitespace-nowrap">
+                            View Details <ChevronRight className="size-3.5" />
                           </span>
                         </td>
                       </tr>

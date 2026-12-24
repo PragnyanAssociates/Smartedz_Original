@@ -197,7 +197,7 @@ export default function InventoryAssets() {
             The school's asset register - what you own, how many and where it is.
           </p>
         </div>
-        <div className="flex items-center gap-2 shrink-0 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:shrink-0">
           <AssetsHelp canEdit={mayEdit} />
           {mayEdit && (
             <button onClick={() => setHeadsOpen(true)} title="Manage heads of account"

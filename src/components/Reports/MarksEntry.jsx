@@ -712,8 +712,8 @@ export default function MarksEntry({ classInfo, canManage, onBack }) {
         <table className="w-full text-left border-collapse min-w-[600px]">
           <thead>
             <tr className="bg-zinc-50/80">
-              <th className="px-4 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider sticky left-0 bg-zinc-50/95 backdrop-blur z-10 border-b border-zinc-100 w-16">Roll</th>
-              <th className="px-4 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider sticky left-16 bg-zinc-50/95 backdrop-blur z-10 border-b border-r border-zinc-100 min-w-[160px]">Name</th>
+              <th className="px-4 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider sticky left-0 bg-zinc-50 z-20 border-b border-zinc-100 w-16 min-w-16 max-w-16">Roll</th>
+              <th className="px-4 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider sticky left-16 bg-zinc-50 z-20 border-b border-r border-zinc-100 min-w-[160px]">Name</th>
               {data.subjects.map(s => {
                 const editable = canEditSubject(s);
                 const mx = subjectHeaderMax(s.id);
@@ -750,7 +750,7 @@ export default function MarksEntry({ classInfo, canManage, onBack }) {
               </tr>
             ) : sortedStudents.map(stu => (
               <tr key={stu.id} className="hover:bg-zinc-50/50 transition-colors">
-                <td className="px-4 py-3 sticky left-0 bg-white z-10 font-semibold text-zinc-600 text-sm">{stu.roll_no || '-'}</td>
+                <td className="px-4 py-3 sticky left-0 bg-white z-10 font-semibold text-zinc-600 text-sm w-16 min-w-16 max-w-16">{stu.roll_no || '-'}</td>
                 <td className="px-4 py-3 sticky left-16 bg-white z-10 font-semibold text-zinc-900 text-sm border-r border-zinc-100 shadow-[1px_0_0_0_rgba(0,0,0,0.05)] truncate max-w-[200px]">{stu.name}</td>
                 {data.subjects.map(s => {
                   const editable = canEditSubject(s);
@@ -788,7 +788,7 @@ export default function MarksEntry({ classInfo, canManage, onBack }) {
           {sortedStudents.length > 0 && (
             <tfoot>
               <tr className="bg-zinc-50 border-t-2 border-zinc-200">
-                <td className="px-4 py-3 sticky left-0 bg-zinc-50 z-10"></td>
+                <td className="px-4 py-3 sticky left-0 bg-zinc-50 z-10 w-16 min-w-16 max-w-16"></td>
                 <td className="px-4 py-3 sticky left-16 bg-zinc-50 z-10 border-r border-zinc-100 shadow-[1px_0_0_0_rgba(0,0,0,0.05)] text-[11px] font-semibold uppercase tracking-wider text-zinc-700">
                   Total
                 </td>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { API_BASE_URL } from '../../apiConfig';
 import {
   FolderOpen, FileText, Loader2, Plus, Trash2, Edit, X, Upload,
@@ -6,6 +6,47 @@ import {
   HelpCircle, ShieldCheck, Layers
 } from 'lucide-react';
 import { pageLabel, fileToBase64 } from './SyllabusUtils';
+
+// ---------------------------------------------------------------------------
+//  PDF rendering helpers
+//  Desktop browsers show a PDF inside an <iframe> on their own; most phones
+//  and tablets CAN'T (they only offer a download / "Open" button), so on those
+//  we draw the chapter's pages onto <canvas> with pdf.js. pdf.js is loaded on
+//  demand - only when a device actually needs it, so desktop bundles stay slim -
+//  and its worker is version-matched to whatever copy of pdfjs-dist is installed.
+//
+//  NOTE: this needs the "pdfjs-dist" package. Install it once:
+//        npm install pdfjs-dist
+// ---------------------------------------------------------------------------
+let _pdfLibPromise = null;
+function getPdfLib() {
+  if (!_pdfLibPromise) {
+    _pdfLibPromise = import('pdfjs-dist').then((lib) => {
+      try {
+        if (!lib.GlobalWorkerOptions.workerSrc) {
+          lib.GlobalWorkerOptions.workerSrc =
+            `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${lib.version}/pdf.worker.min.mjs`;
+        }
+      } catch (_) { /* worker may already be configured elsewhere */ }
+      return lib;
+    });
+  }
+  return _pdfLibPromise;
+}
+
+// true  -> the browser renders PDFs inside an <iframe> natively (desktop)
+// false -> phone / tablet / small screen: we render the pages ourselves
+function supportsInlinePdf() {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return true;
+  try {
+    const coarse = window.matchMedia('(pointer: coarse)').matches;
+    const narrow = window.matchMedia('(max-width: 1023px)').matches;
+    if (coarse || narrow) return false;            // touch / small screen -> draw it ourselves
+    return navigator.pdfViewerEnabled !== false;   // desktop with a built-in viewer -> native iframe
+  } catch (_) {
+    return navigator.pdfViewerEnabled !== false;
+  }
+}
 
 // =====================================================================
 //  Subject Index - textbook-first, auto-detected chapters.
@@ -392,25 +433,36 @@ function ChaptersPanel({ chapters, selectedId, canEdit, onSelect, reload, syllab
 //   OLD slice, which is why edits looked like they didn't work.
 // =====================================================================
 function DocumentPanel({ chapter }) {
-  const [url, setUrl]      = useState(null);
+  const [url, setUrl]      = useState(null);   // blob URL (iframe + "open full screen")
+  const [blob, setBlob]    = useState(null);   // raw blob (our own canvas render)
   const [loading, setLoad] = useState(false);
   const [err, setErr]      = useState(false);
+  // Desktop renders the PDF in an <iframe>; phones/tablets draw it themselves.
+  // Recompute on resize so rotating a phone / responsive testing picks the right path.
+  const [inline, setInline] = useState(() => supportsInlinePdf());
+
+  useEffect(() => {
+    const onResize = () => setInline(supportsInlinePdf());
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const chapterId = chapter?.id ?? null;
   const version = chapter ? `${chapter.updated_at || ''}_${chapter.page_from || ''}_${chapter.page_to || ''}` : '';
 
   useEffect(() => {
-    if (!chapterId) { setUrl(null); setErr(false); return; }
+    if (!chapterId) { setUrl(null); setBlob(null); setErr(false); return; }
     let cancelled = false;
     let objUrl = null;
-    setLoad(true); setErr(false); setUrl(null);
+    setLoad(true); setErr(false); setUrl(null); setBlob(null);
 
     fetch(`${API_BASE_URL}/admin/syllabus/chapter/${chapterId}/pdf?v=${encodeURIComponent(version)}`, { cache: 'no-store' })
       .then(r => { if (!r.ok) throw new Error(String(r.status)); return r.blob(); })
-      .then(blob => {
+      .then(b => {
         if (cancelled) return;
-        objUrl = URL.createObjectURL(blob);
+        objUrl = URL.createObjectURL(b);
         setUrl(objUrl);
+        setBlob(b);
       })
       .catch(() => { if (!cancelled) setErr(true); })
       .finally(() => { if (!cancelled) setLoad(false); });
@@ -456,11 +508,118 @@ function DocumentPanel({ chapter }) {
           <div className="flex-1 flex items-center justify-center min-h-[500px] p-8 text-center">
             <p className="text-sm text-zinc-500 font-medium">Could not load this chapter&apos;s PDF.</p>
           </div>
-        ) : url ? (
+        ) : !url ? null : inline ? (
           <iframe key={`${chapterId}-${version}`} src={url} title={chapter.title}
             className="w-full h-full border-0 min-h-[500px]" />
-        ) : null}
+        ) : (
+          <PdfCanvas key={`${chapterId}-${version}`} blob={blob} />
+        )}
       </div>
+    </div>
+  );
+}
+
+// =====================================================================
+//  PdfCanvas - draws the chapter PDF page-by-page onto <canvas>, for
+//  devices that can't show a PDF inside an <iframe> (most phones/tablets).
+//  Pages render lazily as they scroll into view, so a long chapter stays
+//  light on memory.
+// =====================================================================
+function PdfCanvas({ blob }) {
+  const scrollRef = useRef(null);
+  const hostRef   = useRef(null);
+  const [status, setStatus] = useState('loading'); // loading | ok | error
+
+  useEffect(() => {
+    if (!blob) return;
+    let cancelled = false;
+    let pdfDoc = null;
+    let observer = null;
+    const host = hostRef.current;
+    const scroller = scrollRef.current;
+    if (host) host.innerHTML = '';
+    setStatus('loading');
+
+    (async () => {
+      try {
+        const pdfjsLib = await getPdfLib();
+        if (cancelled) return;
+        const buf = await blob.arrayBuffer();
+        if (cancelled) return;
+        pdfDoc = await pdfjsLib.getDocument({ data: buf }).promise;
+        if (cancelled || !host) return;
+
+        const hostW = Math.min(host.clientWidth || 700, 1100);
+        const dpr   = Math.min(window.devicePixelRatio || 1, 2);
+
+        // Render a page onto its placeholder only once it nears the viewport.
+        observer = new IntersectionObserver((entries) => {
+          entries.forEach((entry) => {
+            if (!entry.isIntersecting) return;
+            const slot = entry.target;
+            observer.unobserve(slot);
+            if (slot.dataset.done === '1') return;
+            slot.dataset.done = '1';
+            const pageNum = Number(slot.dataset.page);
+            pdfDoc.getPage(pageNum).then((page) => {
+              if (cancelled) return;
+              const base = page.getViewport({ scale: 1 });
+              const viewport = page.getViewport({ scale: (hostW / base.width) * dpr });
+              const canvas = document.createElement('canvas');
+              canvas.width  = Math.ceil(viewport.width);
+              canvas.height = Math.ceil(viewport.height);
+              canvas.style.width  = '100%';
+              canvas.style.height = 'auto';
+              canvas.className = 'block w-full';
+              slot.innerHTML = '';
+              slot.appendChild(canvas);
+              return page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+            }).catch(() => { /* leave the sized placeholder in place */ });
+          });
+        }, { root: scroller, rootMargin: '400px 0px' });
+
+        // One pre-sized placeholder per page, so the scrollbar is right before
+        // anything paints and lazy loading has real targets to watch.
+        for (let n = 1; n <= pdfDoc.numPages; n++) {
+          if (cancelled) return;
+          const page = await pdfDoc.getPage(n);
+          const base = page.getViewport({ scale: 1 });
+          const slot = document.createElement('div');
+          slot.dataset.page = String(n);
+          slot.className = 'w-full mb-2 rounded bg-white shadow-sm overflow-hidden';
+          slot.style.aspectRatio = `${base.width} / ${base.height}`;
+          host.appendChild(slot);
+          observer.observe(slot);
+        }
+        if (!cancelled) setStatus('ok');
+      } catch (e) {
+        console.error('Inline PDF render failed:', e);
+        if (!cancelled) setStatus('error');
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      try { observer && observer.disconnect(); } catch (_) {}
+      try { pdfDoc && pdfDoc.destroy(); } catch (_) {}
+    };
+  }, [blob]);
+
+  return (
+    <div ref={scrollRef} className="h-[75vh] max-h-[820px] min-h-[420px] overflow-y-auto custom-scrollbar">
+      {status === 'loading' && (
+        <div className="py-12 flex items-center justify-center">
+          <Loader2 className="animate-spin size-7 text-primary" />
+        </div>
+      )}
+      {status === 'error' && (
+        <div className="py-12 px-6 text-center">
+          <p className="text-sm text-zinc-500 font-medium">
+            Couldn&apos;t display this chapter inline. Tap the full-screen button above to open the PDF.
+          </p>
+        </div>
+      )}
+      <div ref={hostRef} className="p-2" />
     </div>
   );
 }

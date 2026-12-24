@@ -116,20 +116,20 @@ const WhatsAppLayout = () => {
                         <MessageSquare className="text-primary size-5 shrink-0" />
                          Chat
                     </h1>
-                    <p className="text-sm text-zinc-500 mt-1 truncate">Communicate and collaborate seamlessly across your institution.</p>
+                    <p className="text-sm text-zinc-500 mt-1 truncate">Communicate and collaborate seamlessly.</p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                     <GroupChatHelp canManage={canManage} />
-                    <button 
+                    <button
                         onClick={() => {
                             setIsCreatingGroup(true);
                             setSelectedGroup(null);
                             setIsViewingSettings(false);
-                        }} 
-                        className="h-9 px-3 sm:px-4 bg-primary hover:bg-primary/90 text-white rounded-md text-sm font-semibold shadow-sm transition-colors flex items-center gap-2 shrink-0"
+                        }}
+                        className="h-9 px-4 bg-primary hover:bg-primary/90 text-white rounded-md text-sm font-semibold shadow-sm transition-colors hidden lg:flex items-center gap-2 shrink-0"
                     >
                         <Plus className="size-4" />
-                        <span className="hidden sm:inline">New Group</span>
+                        <span>New Group</span>
                     </button>
                 </div>
             </header>
@@ -147,6 +147,11 @@ const WhatsAppLayout = () => {
                         onSelectGroup={handleSelectGroup}
                         selectedGroup={selectedGroup}
                         loading={loading}
+                        onNewGroup={() => {
+                            setIsCreatingGroup(true);
+                            setSelectedGroup(null);
+                            setIsViewingSettings(false);
+                        }}
                     />
                 </div>
 

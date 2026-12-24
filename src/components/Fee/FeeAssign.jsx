@@ -105,31 +105,33 @@ export default function FeeAssign({ data, fetchData, user, canEdit = true, years
         {classes.length > 0 && (
           <>
             <span className="w-px h-5 bg-zinc-200 mx-1 hidden sm:block" />
-            <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-zinc-500 uppercase tracking-wider pl-1">
-              <GraduationCap className="size-3.5 shrink-0" /> Class
-            </span>
-            {useDropdown ? (
-              <div className="relative w-full sm:w-auto">
-                <select value={activeClass} onChange={e => setActiveClass(e.target.value)}
-                  className="h-9 w-full sm:w-auto appearance-none rounded border border-zinc-200 shadow-sm bg-white pl-2 pr-7 text-xs font-medium text-zinc-700 outline-none focus:ring-1 focus:ring-primary/40 cursor-pointer">
-                  {classes.map(c => <option key={c.id} value={c.id}>{classLabel(c)}</option>)}
-                </select>
-                <ChevronDown className="size-3.5 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {classes.map(c => (
-                  <button key={c.id} onClick={() => setActiveClass(String(c.id))}
-                    className={`px-2.5 py-1.5 rounded-md text-[10px] font-semibold uppercase tracking-wider transition-colors ${
-                      String(activeClass) === String(c.id)
-                        ? 'bg-primary/10 text-primary ring-1 ring-inset ring-primary/20 shadow-sm'
-                        : 'bg-white text-zinc-500 ring-1 ring-zinc-200 shadow-sm hover:bg-zinc-50 hover:text-zinc-700'
-                    }`}>
-                    {classLabel(c)}
-                  </button>
-                ))}
-              </div>
-            )}
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-zinc-500 uppercase tracking-wider shrink-0">
+                <GraduationCap className="size-3.5 shrink-0" /> Class
+              </span>
+              {useDropdown ? (
+                <div className="relative w-40">
+                  <select value={activeClass} onChange={e => setActiveClass(e.target.value)}
+                    className="h-9 w-full appearance-none rounded border border-zinc-200 shadow-sm bg-white pl-2 pr-7 text-xs font-medium text-zinc-700 outline-none focus:ring-1 focus:ring-primary/40 cursor-pointer">
+                    {classes.map(c => <option key={c.id} value={c.id}>{classLabel(c)}</option>)}
+                  </select>
+                  <ChevronDown className="size-3.5 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  {classes.map(c => (
+                    <button key={c.id} onClick={() => setActiveClass(String(c.id))}
+                      className={`px-2.5 py-1.5 rounded-md text-[10px] font-semibold uppercase tracking-wider transition-colors ${
+                        String(activeClass) === String(c.id)
+                          ? 'bg-primary/10 text-primary ring-1 ring-inset ring-primary/20 shadow-sm'
+                          : 'bg-white text-zinc-500 ring-1 ring-zinc-200 shadow-sm hover:bg-zinc-50 hover:text-zinc-700'
+                      }`}>
+                      {classLabel(c)}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </>
         )}
       </div>
@@ -400,18 +402,21 @@ function PlanEditor({ category, plan, presetTitle, titleEditable, planInstallmen
           ) : (
             <div className="space-y-2">
               {form.installments.map((it, idx) => (
-                <div key={idx} className="flex flex-col sm:flex-row sm:items-center gap-2">
+                <div key={idx} className="flex flex-col sm:flex-row sm:items-center gap-2 border border-zinc-200 rounded-lg p-3 bg-zinc-50/40 sm:border-0 sm:rounded-none sm:p-0 sm:bg-transparent">
                   <input value={it.label} disabled={!canEdit} onChange={e => updateInstallment(idx, 'label', e.target.value)} placeholder={`Installment ${idx + 1}`}
-                    className="flex-1 rounded-md border border-zinc-200 shadow-sm bg-white px-3 h-9 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 disabled:bg-zinc-50 disabled:text-zinc-400" />
+                    className="w-full sm:flex-1 rounded-md border border-zinc-200 shadow-sm bg-white px-3 h-9 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 disabled:bg-zinc-50 disabled:text-zinc-400" />
                   <input type="number" min="0" value={it.amount} disabled={!canEdit} onChange={e => updateInstallment(idx, 'amount', e.target.value)} placeholder="Amount"
                     className="w-full sm:w-36 rounded-md border border-zinc-200 shadow-sm bg-white px-3 h-9 text-sm tabular-nums focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 disabled:bg-zinc-50 disabled:text-zinc-400" />
-                  <input type="date" value={it.due_date} disabled={!canEdit} onChange={e => updateInstallment(idx, 'due_date', e.target.value)}
-                    className="w-full sm:w-44 rounded-md border border-zinc-200 shadow-sm bg-white px-3 h-9 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 disabled:bg-zinc-50 disabled:text-zinc-400" />
-                  {canEdit && (
-                    <button onClick={() => removeInstallment(idx)} className="flex items-center justify-center size-8 sm:size-9 shrink-0 bg-white text-zinc-600 border border-zinc-200 rounded-md hover:text-red-600 hover:bg-red-50 transition-colors shadow-sm self-end sm:self-auto">
-                      <Trash2 className="size-4" />
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2 w-full sm:w-auto">
+                    <input type="date" value={it.due_date} disabled={!canEdit} onChange={e => updateInstallment(idx, 'due_date', e.target.value)}
+                      className="flex-1 sm:w-44 rounded-md border border-zinc-200 shadow-sm bg-white px-3 h-9 text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 disabled:bg-zinc-50 disabled:text-zinc-400" />
+                    {canEdit && (
+                      <button onClick={() => removeInstallment(idx)} title="Remove installment"
+                        className="flex items-center justify-center size-9 shrink-0 bg-white text-zinc-600 border border-zinc-200 rounded-md hover:text-red-600 hover:bg-red-50 transition-colors shadow-sm">
+                        <Trash2 className="size-4" />
+                      </button>
+                    )}
+                  </div>
                 </div>
               ))}
               <div className={`text-[11px] mt-1 ${installTotal === fullFeeNum ? 'text-emerald-600' : 'text-amber-600'}`}>

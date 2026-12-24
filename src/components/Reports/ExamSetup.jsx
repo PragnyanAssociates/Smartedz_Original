@@ -1047,7 +1047,7 @@ function MaxMarksPanel() {
           <table className="w-full text-left border-collapse min-w-[560px]">
             <thead className="bg-zinc-50/80">
               <tr>
-                <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider sticky left-0 bg-zinc-50/95 backdrop-blur z-10 border-b border-zinc-100 w-48">Subject</th>
+                <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider sticky left-0 bg-zinc-50 z-20 border-b border-zinc-100 w-48">Subject</th>
                 {classTypes.map(t => (
                   <th key={t.id} className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider border-b border-zinc-100 text-center whitespace-nowrap">{t.name}</th>
                 ))}
@@ -1056,7 +1056,7 @@ function MaxMarksPanel() {
             <tbody className="divide-y divide-zinc-100">
               {/* All Subjects (default) row */}
               <tr className="bg-primary/5">
-                <td className="px-5 py-3 sticky left-0 bg-primary/5 z-10 border-r border-zinc-100 shadow-[1px_0_0_0_rgba(0,0,0,0.05)]">
+                <td className="px-5 py-3 sticky left-0 bg-[#f1f5fb] z-10 border-r border-zinc-100 shadow-[1px_0_0_0_rgba(0,0,0,0.05)]">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-primary text-sm">
                     <Layers className="size-3.5" /> All Subjects
                   </span>

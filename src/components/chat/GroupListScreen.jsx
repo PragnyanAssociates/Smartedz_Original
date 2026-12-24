@@ -1,10 +1,10 @@
 "use client"
 
 import React, { useState } from 'react';
-import { Search, MessageSquare, Loader2, Megaphone } from 'lucide-react';
+import { Search, MessageSquare, Loader2, Megaphone, Plus } from 'lucide-react';
 import { getProfileImageSource } from '../../utils/imageHelpers';
 
-const GroupListScreen = ({ groups, onSelectGroup, selectedGroup, loading }) => {
+const GroupListScreen = ({ groups, onSelectGroup, selectedGroup, loading, onNewGroup }) => {
     const [searchQuery, setSearchQuery] = useState('');
 
     const filteredGroups = groups.filter(g => 
@@ -26,15 +26,24 @@ const GroupListScreen = ({ groups, onSelectGroup, selectedGroup, loading }) => {
             
             {/* Search - Now sits perfectly at the top */}
             <div className="px-4 py-3 border-b border-zinc-100 shrink-0">
-                <div className="relative">
-                    <Search className="size-4 absolute left-3 top-1/2 transform -translate-y-1/2 text-zinc-400" />
-                    <input 
-                        type="text" 
-                        placeholder="Search groups..." 
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        className="h-9 w-full bg-zinc-100/80 text-sm text-zinc-900 rounded-md pl-9 pr-4 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 focus:bg-white transition-all placeholder:text-zinc-400"
-                    />
+                <div className="flex items-center gap-2">
+                    <div className="relative flex-1 min-w-0">
+                        <Search className="size-4 absolute left-3 top-1/2 transform -translate-y-1/2 text-zinc-400" />
+                        <input
+                            type="text"
+                            placeholder="Search groups..."
+                            value={searchQuery}
+                            onChange={(e) => setSearchQuery(e.target.value)}
+                            className="h-9 w-full bg-zinc-100/80 text-sm text-zinc-900 rounded-md pl-9 pr-4 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 focus:bg-white transition-all placeholder:text-zinc-400"
+                        />
+                    </div>
+                    {/* Mobile-only New Group button (the header's one is hidden below lg). */}
+                    {onNewGroup && (
+                        <button onClick={onNewGroup} title="New group"
+                            className="lg:hidden flex items-center justify-center size-9 shrink-0 bg-primary hover:bg-primary/90 text-white rounded-md shadow-sm transition-colors">
+                            <Plus className="size-5" />
+                        </button>
+                    )}
                 </div>
             </div>
 
