@@ -53,21 +53,22 @@ export default function AssignStudents({ user, canEdit, canDelete }) {
 
   useEffect(() => { loadRoute(); }, [loadRoute]);
 
-  // students of selected class
-  useEffect(() => {
-    if (!classId) { setStudents([]); setPicked(new Set()); return; }
-    let alive = true;
-    (async () => {
-      setLoadingStudents(true);
-      try {
-        const res = await fetch(`${API_BASE_URL}/transport/class-students/${user.institutionId}?class_id=${classId}`);
-        const json = await res.json();
-        if (alive) { setStudents(json?.students || []); setPicked(new Set()); }
-      } catch { if (alive) setStudents([]); }
-      if (alive) setLoadingStudents(false);
-    })();
-    return () => { alive = false; };
+  // Load the selected class's students (each with their current route). Kept in
+  // a callback so it can be re-run after assign / unassign - that way the
+  // "on <route>" flags refresh live instead of staying stale until a reload.
+  const loadStudents = useCallback(async () => {
+    if (!classId) { setStudents([]); return; }
+    setLoadingStudents(true);
+    try {
+      const res = await fetch(`${API_BASE_URL}/transport/class-students/${user.institutionId}?class_id=${classId}`);
+      const json = await res.json();
+      setStudents(json?.students || []);
+    } catch { setStudents([]); }
+    setLoadingStudents(false);
   }, [classId, user]);
+
+  // When the class changes, reload its students and clear the current picks.
+  useEffect(() => { setPicked(new Set()); loadStudents(); }, [loadStudents]);
 
   const assignedIds = useMemo(() => new Set(assigned.map(a => a.student_id)), [assigned]);
   const points = route?.points || [];
@@ -78,7 +79,13 @@ export default function AssignStudents({ user, canEdit, canDelete }) {
 
   const toggle = (id) => setPicked(p => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const filteredStudents = students.filter(s => !search.trim() || (s.name || '').toLowerCase().includes(search.trim().toLowerCase()) || String(s.roll_no || '').includes(search.trim()));
-  const selectableAll = () => setPicked(new Set(filteredStudents.filter(s => !assignedIds.has(s.id)).map(s => s.id)));
+  // "Select all" skips students already on this route AND those on another route
+  // (they're locked - move them by removing from their current route first).
+  const selectableAll = () => setPicked(new Set(
+    filteredStudents
+      .filter(s => !assignedIds.has(s.id) && !(s.current_route_id && String(s.current_route_id) !== String(routeId)))
+      .map(s => s.id)
+  ));
 
   const assign = async () => {
     if (!picked.size) return alert('Select at least one student.');
@@ -86,12 +93,6 @@ export default function AssignStudents({ user, canEdit, canDelete }) {
     // without both, so never save an assignment that is missing either one.
     if (!pickupPt) return alert('Select a pickup point.');
     if (!dropPt) return alert('Select a drop point.');
-    // A student can be on only one route. Anyone picked who is already on a
-    // different route will be MOVED here - confirm before doing that.
-    const movers = students.filter(s => picked.has(s.id) && s.current_route_id && String(s.current_route_id) !== String(routeId));
-    if (movers.length && !window.confirm(
-      `${movers.length} selected student${movers.length > 1 ? 's are' : ' is'} already on another route and will be moved to this route. Continue?`
-    )) return;
     setSaving(true);
     try {
       const res = await fetch(`${API_BASE_URL}/transport/route-students`, {
@@ -103,13 +104,13 @@ export default function AssignStudents({ user, canEdit, canDelete }) {
         })
       });
       if (!res.ok) { const e = await res.json().catch(() => ({})); alert(e.error || 'Could not assign.'); }
-      else { setPicked(new Set()); await loadRoute(); }
+      else { setPicked(new Set()); await Promise.all([loadRoute(), loadStudents()]); }
     } finally { setSaving(false); }
   };
 
   const unassign = async (id) => {
     setBusyId(id);
-    try { const res = await fetch(`${API_BASE_URL}/transport/route-student/${id}`, { method: 'DELETE' }); if (res.ok) await loadRoute(); }
+    try { const res = await fetch(`${API_BASE_URL}/transport/route-student/${id}`, { method: 'DELETE' }); if (res.ok) await Promise.all([loadRoute(), loadStudents()]); }
     finally { setBusyId(null); }
   };
 
@@ -173,19 +174,21 @@ export default function AssignStudents({ user, canEdit, canDelete }) {
                         <div className="h-24 flex items-center justify-center"><div className="size-6 border-4 border-zinc-200 border-t-primary rounded-full animate-spin" /></div>
                       ) : filteredStudents.length ? filteredStudents.map(s => {
                         const already = assignedIds.has(s.id);
-                        // Already on a DIFFERENT route? Picking them will move them here.
+                        // Already on a DIFFERENT route? Lock them here too - a student can be
+                        // on only one route, so remove them from that route first to move them.
                         const onOther = !already && s.current_route_id && String(s.current_route_id) !== String(routeId);
+                        const locked = already || onOther;
                         const on = picked.has(s.id);
                         return (
-                          <button key={s.id} onClick={() => !already && toggle(s.id)} disabled={already}
-                            className={`w-full flex items-center gap-3 px-3 py-2 text-left transition-colors ${already ? 'opacity-50 cursor-not-allowed' : 'hover:bg-zinc-50'}`}>
+                          <button key={s.id} onClick={() => !locked && toggle(s.id)} disabled={locked}
+                            className={`w-full flex items-center gap-3 px-3 py-2 text-left transition-colors ${locked ? 'opacity-50 cursor-not-allowed' : 'hover:bg-zinc-50'}`}>
                             <span className={`size-4 rounded border flex items-center justify-center shrink-0 transition-colors ${on ? 'bg-primary border-primary' : 'border-zinc-300 bg-white'}`}>{on && <Check className="size-3 text-white" />}</span>
                             <span className="text-[11px] font-semibold text-zinc-400 w-8 tabular-nums">{s.roll_no || '-'}</span>
                             <span className="text-sm text-zinc-800 flex-1 truncate">{s.name}</span>
                             {already ? (
                               <span className="text-[10px] text-zinc-400 shrink-0">assigned</span>
                             ) : onOther ? (
-                              <span title={`Currently on ${s.current_route_name || 'another route'} - assigning will move them here`}
+                              <span title={`On ${s.current_route_name || 'another route'} - remove them from there first to move them here`}
                                 className="text-[10px] font-semibold text-amber-700 bg-amber-50 ring-1 ring-inset ring-amber-600/20 px-1.5 py-0.5 rounded-full shrink-0 whitespace-nowrap max-w-[120px] truncate">
                                 on {s.current_route_name || 'another route'}
                               </span>
