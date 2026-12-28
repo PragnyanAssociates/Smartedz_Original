@@ -101,13 +101,16 @@ export default function PromotionTab({ data, fetchData }) {
   //  so the admin can see exactly what changed.
   const promoteToClass = async () => {
     setPromoResult(null);
+    // The destination class already carries its own section (e.g. "Class 11 - B"),
+    // so the section comes straight from the class picked - no separate field.
+    const tCls = data.classes.find(c => String(c.id) === String(target.classId));
     const res = await fetch(`${API_BASE_URL}/admin/promote`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         studentIds: selectedStudents,
         targetClassId: target.classId,
-        targetSection: target.section || null
+        targetSection: tCls ? (tCls.section || null) : null
       })
     });
     const d = await res.json().catch(() => ({}));
@@ -351,20 +354,6 @@ export default function PromotionTab({ data, fetchData }) {
                 <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
             </div>
-
-            {!isAlumniTarget && (
-              <div>
-                <label className="text-xs font-medium text-zinc-600 mb-1.5 block">
-                  Target Section <span className="text-zinc-400 font-normal">(Optional)</span>
-                </label>
-                <input
-                  placeholder="e.g. A"
-                  className="h-9 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-colors"
-                  value={target.section}
-                  onChange={e => setTarget({ ...target, section: e.target.value })}
-                />
-              </div>
-            )}
 
             {/* NOTE :- shown for normal class promotion */}
             {!isAlumniTarget && (

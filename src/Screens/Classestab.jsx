@@ -135,12 +135,34 @@ export default function ClassesTab({ data, fetchData, user }) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body)
       });
-      if (res.ok) {
-        setIsModalOpen(false);
-        fetchData();
-      } else {
-        alert('Failed to save class.');
+      if (!res.ok) { alert('Failed to save class.'); return; }
+
+      // Extra sections typed in Edit mode -> created as NEW rows for the same
+      // class (same multi-add as Create). The backend skips any that exist.
+      if (form.hasSections) {
+        let extra = [...form.sections];
+        if (form.sectionInput.trim()) {
+          const flushed = form.sectionInput.trim().toUpperCase().split(/[\s,]+/).filter(Boolean);
+          extra = Array.from(new Set([...extra, ...flushed]));
+        }
+        const own = (form.section || '').trim().toUpperCase();
+        extra = extra.filter(s => s && s !== own);   // don't recreate this row's own section
+        if (extra.length > 0) {
+          const bres = await fetch(`${API_BASE_URL}/admin/classes/bulk`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ className: form.className, sections: extra, institutionId: user.institutionId })
+          });
+          const bjson = await bres.json().catch(() => ({}));
+          if (!bres.ok) {
+            alert(bjson.error || 'The class was updated, but adding the extra sections failed.');
+          } else if (bjson.skipped && bjson.skipped.length > 0) {
+            alert(`Added ${bjson.created} new section(s). Skipped ones that already exist: ${bjson.skipped.join(', ')}`);
+          }
+        }
       }
+      setIsModalOpen(false);
+      fetchData();
       return;
     }
 
@@ -299,7 +321,7 @@ export default function ClassesTab({ data, fetchData, user }) {
               </h2>
               <p className="text-[11px] text-zinc-500">
                 {editing
-                  ? 'Editing a single row. To add more sections, close this and click "Add Class" again.'
+                  ? 'Set the section for the students already in this class, and add as many more sections as you need - all at once.'
                   : 'Tick to add Sections and type each section. Press Enter or comma to add Sections.'}
               </p>
             </div>
@@ -360,16 +382,51 @@ export default function ClassesTab({ data, fetchData, user }) {
                 </div>
               )}
 
-              {/* EDIT MODE: single section input */}
+              {/* EDIT MODE: this row's section + add more sections at once */}
               {form.hasSections && editing && (
-                <div className="flex flex-col gap-1.5 mt-4">
-                  <label className="text-xs font-medium text-zinc-600 block">
-                    Section <span className="text-accent">*</span>
-                  </label>
-                  <input required placeholder="e.g. A"
-                    className="h-9 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-colors uppercase"
-                    value={form.section}
-                    onChange={e => setForm({ ...form, section: e.target.value.toUpperCase() })} />
+                <div className="space-y-4 mt-4">
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-xs font-medium text-zinc-600 block">
+                      Section for the students already here <span className="text-accent">*</span>
+                    </label>
+                    <input required placeholder="e.g. A"
+                      className="h-9 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-colors uppercase"
+                      value={form.section}
+                      onChange={e => setForm({ ...form, section: e.target.value.toUpperCase() })} />
+                    <p className="text-[10px] text-zinc-400">
+                      The students currently in this class stay here, now under this section.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5">
+                    <label className="text-xs font-medium text-zinc-600 block">
+                      Add more sections <span className="text-zinc-400 font-normal">(optional)</span>
+                    </label>
+                    <div className="bg-white border border-zinc-200 rounded-md p-2 focus-within:ring-2 focus-within:ring-primary/20 focus-within:border-primary/40 min-h-[36px] flex flex-wrap items-center gap-1.5 transition-colors">
+                      {form.sections.map(s => (
+                        <span key={s} className="inline-flex items-center gap-1 bg-primary/10 text-primary ring-1 ring-primary/20 text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded">
+                          {s}
+                          <button type="button" onClick={() => removeSectionChip(s)}
+                            className="hover:bg-primary/20 rounded-full p-0.5 -mr-0.5 text-primary transition-colors">
+                            <X className="size-3" />
+                          </button>
+                        </span>
+                      ))}
+                      <input
+                        placeholder={form.sections.length ? 'Add another...' : 'Type B, then press Enter...'}
+                        className="flex-1 min-w-[120px] bg-transparent outline-none text-sm text-zinc-900 placeholder:text-zinc-400 py-0.5 uppercase"
+                        value={form.sectionInput}
+                        onChange={e => setForm({ ...form, sectionInput: e.target.value })}
+                        onKeyDown={handleSectionKeyDown}
+                        onBlur={() => form.sectionInput.trim() && addSectionChip()}
+                      />
+                    </div>
+                    <p className="text-[10px] text-zinc-400">
+                      Created as new, empty sections of {form.className || 'this class'}. Press{' '}
+                      <kbd className="px-1 py-0.5 bg-zinc-100 rounded border border-zinc-200 font-mono">Enter</kbd> or{' '}
+                      <kbd className="px-1 py-0.5 bg-zinc-100 rounded border border-zinc-200 font-mono">,</kbd> to add each. Move students into them later from the Users tab or Promotion.
+                    </p>
+                  </div>
                 </div>
               )}
 
