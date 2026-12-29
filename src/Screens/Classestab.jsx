@@ -14,6 +14,7 @@ const natCmp = (a, b) =>
 export default function ClassesTab({ data, fetchData, user }) {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editing, setEditing]         = useState(null);
+  const [addSectionsFor, setAddSectionsFor] = useState(null); // className we're adding sections to
 
   // Only a Super Admin changes the order (it's saved school-wide).
   const canSort = user?.role === 'Super Admin' || user?.role === 'Developer';
@@ -76,14 +77,26 @@ export default function ClassesTab({ data, fetchData, user }) {
     return groups;
   }, [data.classes, sortDir]);
 
+  const closeModal = () => { setIsModalOpen(false); setEditing(null); setAddSectionsFor(null); };
+
   const openAdd = () => {
     setEditing(null);
+    setAddSectionsFor(null);
     setForm(emptyForm);
+    setIsModalOpen(true);
+  };
+
+  // Add one or more sections to an EXISTING class (from the class card's + button).
+  const openAddSections = (className) => {
+    setEditing(null);
+    setAddSectionsFor(className);
+    setForm({ ...emptyForm, className, hasSections: true });
     setIsModalOpen(true);
   };
 
   const openEdit = (c) => {
     setEditing(c);
+    setAddSectionsFor(null);
     setForm({
       ...emptyForm,
       className: c.className || '',
@@ -122,6 +135,29 @@ export default function ClassesTab({ data, fetchData, user }) {
   // -------- Submit --------
   const handleSubmit = async (e) => {
     e.preventDefault();
+
+    // ===== ADD SECTIONS TO AN EXISTING CLASS (from the card + button) =====
+    if (addSectionsFor) {
+      let sections = [...form.sections];
+      if (form.sectionInput.trim()) {
+        const flushed = form.sectionInput.trim().toUpperCase().split(/[\s,]+/).filter(Boolean);
+        sections = Array.from(new Set([...sections, ...flushed]));
+      }
+      if (sections.length === 0) return alert('Add at least one section.');
+      const res = await fetch(`${API_BASE_URL}/admin/classes/bulk`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ className: addSectionsFor, sections, institutionId: user.institutionId })
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) { alert(json.error || 'Failed to add sections.'); return; }
+      if (json.skipped && json.skipped.length > 0) {
+        alert(`Added ${json.created} section(s). Skipped ones that already exist: ${json.skipped.join(', ')}`);
+      }
+      closeModal();
+      fetchData();
+      return;
+    }
 
     // ===== EDIT MODE =====
     if (editing) {
@@ -260,7 +296,9 @@ export default function ClassesTab({ data, fetchData, user }) {
         </div>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {grouped.map(g => (
+          {grouped.map(g => {
+            const classHasSections = g.rows.some(r => r.section);
+            return (
             <div key={g.className} className="bg-white rounded-lg ring-1 ring-black/5 p-5 flex flex-col hover:ring-zinc-200 transition-colors">
 
               {/* Card Header */}
@@ -273,6 +311,26 @@ export default function ClassesTab({ data, fetchData, user }) {
                   <p className="text-[10px] font-medium uppercase tracking-wider text-zinc-500 mt-0.5 whitespace-nowrap">
                     {g.rows.length} {g.rows.length === 1 && !g.rows[0].section ? 'entry' : 'section(s)'}
                   </p>
+                </div>
+                {/* Class-level actions: add sections anytime; delete the whole class
+                    only once it has no sections left (remove each section first). */}
+                <div className="flex items-center gap-1 shrink-0">
+                  <button onClick={() => openAddSections(g.className)} title="Add sections to this class"
+                    className="size-8 flex items-center justify-center rounded-md text-primary bg-primary/10 hover:bg-primary/20 transition-colors">
+                    <Plus className="size-4" />
+                  </button>
+                  <button onClick={() => { if (!classHasSections) handleDelete(g.rows[0]); }}
+                    disabled={classHasSections}
+                    title={classHasSections
+                      ? 'This class has sections - delete each section first, then the class can be deleted'
+                      : 'Delete this class'}
+                    className={`size-8 flex items-center justify-center rounded-md transition-colors ${
+                      classHasSections
+                        ? 'text-zinc-300 bg-zinc-50 cursor-not-allowed'
+                        : 'text-red-600 bg-red-50 hover:bg-red-100'
+                    }`}>
+                    <Trash2 className="size-4" />
+                  </button>
                 </div>
               </div>
 
@@ -303,7 +361,8 @@ export default function ClassesTab({ data, fetchData, user }) {
                 })}
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 
@@ -311,37 +370,50 @@ export default function ClassesTab({ data, fetchData, user }) {
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 backdrop-blur-sm p-4">
           <div className="bg-white rounded-lg ring-1 ring-black/5 w-full max-w-md p-6 shadow-xl relative max-h-[90vh] overflow-y-auto custom-scrollbar">
-            <button onClick={() => setIsModalOpen(false)} className="absolute top-4 right-4 text-zinc-400 hover:text-zinc-700 transition-colors">
+            <button onClick={closeModal} className="absolute top-4 right-4 text-zinc-400 hover:text-zinc-700 transition-colors">
               <X className="size-5 shrink-0" />
             </button>
 
             <div className="mb-5">
               <h2 className="text-lg font-semibold text-zinc-900 mb-1">
-                {editing ? 'Edit Class' : 'Create Class'}
+                {addSectionsFor ? 'Add Sections' : editing ? 'Edit Class' : 'Create Class'}
               </h2>
               <p className="text-[11px] text-zinc-500">
-                {editing
-                  ? 'Set the section for the students already in this class, and add as many more sections as you need - all at once.'
-                  : 'Tick to add Sections and type each section. Press Enter or comma to add Sections.'}
+                {addSectionsFor
+                  ? `Add one or more sections to ${addSectionsFor}. Press Enter or comma to add each.`
+                  : editing
+                    ? 'Set the section for the students already in this class, and add as many more sections as you need - all at once.'
+                    : 'Tick to add Sections and type each section. Press Enter or comma to add Sections.'}
               </p>
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <label className="text-xs font-medium text-zinc-600 mb-1.5 block">
-                  Class Name <span className="text-accent">*</span>
-                </label>
-                <input required placeholder="e.g. Class 5"
-                  className="h-9 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-colors"
-                  value={form.className} onChange={e => setForm({ ...form, className: e.target.value })} />
-              </div>
+              {addSectionsFor ? (
+                <div>
+                  <label className="text-xs font-medium text-zinc-600 mb-1.5 block">Class Name</label>
+                  <div className="h-9 w-full rounded-md border border-zinc-200 bg-zinc-50 px-3 text-sm font-medium text-zinc-700 flex items-center">
+                    {addSectionsFor}
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label className="text-xs font-medium text-zinc-600 mb-1.5 block">
+                    Class Name <span className="text-accent">*</span>
+                  </label>
+                  <input required placeholder="e.g. Class 5"
+                    className="h-9 w-full rounded-md border border-zinc-200 bg-white px-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-colors"
+                    value={form.className} onChange={e => setForm({ ...form, className: e.target.value })} />
+                </div>
+              )}
 
-              <label className="flex items-center gap-2 bg-zinc-50 ring-1 ring-black/5 rounded-md p-3 cursor-pointer mt-4 transition-colors hover:bg-zinc-100/50">
-                <input type="checkbox" className="size-3.5 accent-primary cursor-pointer rounded border-zinc-300"
-                  checked={form.hasSections}
-                  onChange={e => setForm({ ...form, hasSections: e.target.checked })} />
-                <span className="text-xs font-semibold text-zinc-700">This class has sections</span>
-              </label>
+              {!addSectionsFor && (
+                <label className="flex items-center gap-2 bg-zinc-50 ring-1 ring-black/5 rounded-md p-3 cursor-pointer mt-4 transition-colors hover:bg-zinc-100/50">
+                  <input type="checkbox" className="size-3.5 accent-primary cursor-pointer rounded border-zinc-300"
+                    checked={form.hasSections}
+                    onChange={e => setForm({ ...form, hasSections: e.target.checked })} />
+                  <span className="text-xs font-semibold text-zinc-700">This class has sections</span>
+                </label>
+              )}
 
               {/* CREATE MODE: chip input for multiple sections */}
               {form.hasSections && !editing && (
@@ -431,15 +503,17 @@ export default function ClassesTab({ data, fetchData, user }) {
               )}
 
               <div className="pt-4 mt-4 border-t border-zinc-100 flex justify-end gap-3">
-                <button type="button" onClick={() => setIsModalOpen(false)} className="text-zinc-700 px-4 py-2 border border-zinc-200 rounded-md text-xs font-medium hover:bg-zinc-50 transition-colors">
+                <button type="button" onClick={closeModal} className="text-zinc-700 px-4 py-2 border border-zinc-200 rounded-md text-xs font-medium hover:bg-zinc-50 transition-colors">
                   Cancel
                 </button>
                 <button type="submit" className="bg-primary text-white px-6 py-2 rounded-md text-xs font-medium hover:bg-primary/90 transition-colors">
-                  {editing
-                    ? 'Save Changes'
-                    : form.hasSections
-                      ? `Create ${form.sections.length || '...'} Section${form.sections.length === 1 ? '' : 's'}`
-                      : 'Create Class'}
+                  {addSectionsFor
+                    ? `Add ${form.sections.length || '...'} Section${form.sections.length === 1 ? '' : 's'}`
+                    : editing
+                      ? 'Save Changes'
+                      : form.hasSections
+                        ? `Create ${form.sections.length || '...'} Section${form.sections.length === 1 ? '' : 's'}`
+                        : 'Create Class'}
                 </button>
               </div>
             </form>

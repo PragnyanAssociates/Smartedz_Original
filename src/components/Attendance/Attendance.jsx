@@ -118,6 +118,11 @@ export default function Attendance() {
   const cat = isRoleTab ? 'role' : active.key;
   const roleName = isRoleTab ? active.label : null;
 
+  // A non-super teacher on the Teachers tab can't mark staff attendance — so
+  // instead of a "can't mark" blocker, show their OWN attendance history
+  // directly (like a student sees theirs). No Mark/History toggle needed.
+  const teacherSelfOnTeacherTab = isTeacher && !isSuper && active.key === 'teachers';
+
   const ActiveYearBadge = () => {
     if (!yearKnown) return null;
     if (!activeYearName) {
@@ -178,7 +183,7 @@ export default function Attendance() {
           {/* Marking always targets the ACTIVE year, so the picker is only a
               filter in History mode; in Mark mode we show the active-year
               badge instead to avoid marking into a past year by mistake. */}
-          {mode === 'mark'
+          {mode === 'mark' && !teacherSelfOnTeacherTab
             ? <ActiveYearBadge />
             : <YearFilter years={academicYears} value={selectedYearId} activeId={activeYearId}
                 onChange={setSelectedYearId} yearKnown={yearKnown} />}
@@ -204,27 +209,32 @@ export default function Attendance() {
           })}
         </div>
 
-        <div className="flex sm:inline-flex bg-zinc-100/80 p-1 rounded-md shrink-0 w-full sm:w-auto">
-          {canMark && (
+        {!teacherSelfOnTeacherTab && (
+          <div className="flex sm:inline-flex bg-zinc-100/80 p-1 rounded-md shrink-0 w-full sm:w-auto">
+            {canMark && (
+              <button
+                onClick={() => setMode('mark')}
+                className={`flex-1 sm:flex-none flex justify-center items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold transition-colors ${
+                  mode === 'mark' ? 'bg-white text-zinc-900 shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
+                }`}>
+                <ClipboardCheck className="size-3.5" /> Mark
+              </button>
+            )}
             <button
-              onClick={() => setMode('mark')}
+              onClick={() => setMode('history')}
               className={`flex-1 sm:flex-none flex justify-center items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold transition-colors ${
-                mode === 'mark' ? 'bg-white text-zinc-900 shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
+                mode === 'history' ? 'bg-white text-zinc-900 shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
               }`}>
-              <ClipboardCheck className="size-3.5" /> Mark
+              <History className="size-3.5" /> History
             </button>
-          )}
-          <button
-            onClick={() => setMode('history')}
-            className={`flex-1 sm:flex-none flex justify-center items-center gap-1.5 px-3 py-1.5 rounded text-xs font-semibold transition-colors ${
-              mode === 'history' ? 'bg-white text-zinc-900 shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
-            }`}>
-            <History className="size-3.5" /> History
-          </button>
-        </div>
+          </div>
+        )}
       </div>
 
-      {mode === 'mark' ? (
+      {teacherSelfOnTeacherTab ? (
+        <AttendanceHistory key="self-teacher" userId={user.id} userName={user.name} selfOnly
+          academicYearId={selectedYearId} yearName={selectedYearName} />
+      ) : mode === 'mark' ? (
         <RosterMarker key={active.key} category={cat} role={roleName} label={active.label} />
       ) : (
         <HistoryPicker key={active.key} category={cat} role={roleName} label={active.label}
