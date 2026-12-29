@@ -562,30 +562,45 @@ function MenuTab({ data, canEdit, slots, getCell, setCell }) {
             </button>
           )}
         </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {DAYS.map((day, dayIndex) => (
-            <div key={day} className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-hidden flex flex-col">
-              <div className="bg-zinc-50 border-b border-zinc-100 px-5 py-3 font-semibold text-xs uppercase tracking-wider text-zinc-700">{day}</div>
-              <div className="divide-y divide-zinc-100">
+        {/* Same table layout as the editor — read-only text cells (no textareas). */}
+        <div className="bg-white rounded-lg ring-1 ring-black/5 shadow-sm overflow-x-auto custom-scrollbar">
+          <table className="w-full text-left border-collapse min-w-[800px]">
+            <thead>
+              <tr className="bg-zinc-50/80">
+                <th className="px-5 py-3 text-[10px] font-semibold uppercase text-zinc-500 tracking-wider sticky left-0 bg-zinc-50/95 backdrop-blur z-10 border-b border-r border-zinc-100 w-24">Day</th>
                 {slots.map(slot => {
                   const Icon = slotIcon(slot.name);
-                  const items = getCell(slot.id, dayIndex);
                   return (
-                    <div key={slot.id} className="p-4 bg-white hover:bg-zinc-50/50 transition-colors">
-                      <div className="flex items-center justify-between mb-2">
-                        <div className="flex items-center gap-2">
-                          <div className="size-5 rounded bg-primary/10 text-primary flex items-center justify-center shrink-0"><Icon className="size-3" /></div>
-                          <span className="text-[11px] font-semibold text-zinc-600 uppercase tracking-wider">{slot.name}</span>
-                        </div>
-                        {slot.start_time && <span className="text-[10px] text-zinc-400 font-medium tabular-nums bg-zinc-100 px-1.5 py-0.5 rounded">{fmtTime(slot.start_time)}</span>}
+                    <th key={slot.id} className="p-4 text-center border-b border-r border-zinc-100 last:border-r-0 min-w-[200px]">
+                      <div className="flex items-center justify-center gap-2 text-zinc-700">
+                        <div className="size-5 rounded bg-white ring-1 ring-black/5 text-primary flex items-center justify-center shadow-sm"><Icon className="size-3" /></div>
+                        <span className="text-xs font-semibold uppercase tracking-wider">{slot.name}</span>
                       </div>
-                      <p className="text-sm text-zinc-800 leading-relaxed ml-7">{items || <span className="text-zinc-400 italic">Not planned</span>}</p>
-                    </div>
+                      {slot.start_time && <div className="text-[10px] font-medium text-zinc-400 mt-1 tabular-nums">{fmtTime(slot.start_time)}{slot.end_time ? ` - ${fmtTime(slot.end_time)}` : ''}</div>}
+                    </th>
                   );
                 })}
-              </div>
-            </div>
-          ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-zinc-100">
+              {DAYS.map((day, dayIndex) => (
+                <tr key={day} className="hover:bg-zinc-50/30 transition-colors">
+                  <td className="px-5 py-4 font-semibold text-zinc-800 sticky left-0 bg-white z-10 border-r border-zinc-100 shadow-[1px_0_0_0_rgba(0,0,0,0.05)]">
+                    <div>{DAYS_SHORT[dayIndex]}</div>
+                    <div className="text-[10px] font-medium text-zinc-400 mt-0.5">{day}</div>
+                  </td>
+                  {slots.map(slot => {
+                    const items = getCell(slot.id, dayIndex);
+                    return (
+                      <td key={slot.id} className="p-4 border-r border-zinc-100 last:border-r-0 align-top">
+                        <p className="text-sm text-zinc-800 leading-relaxed">{items || <span className="text-zinc-400 italic">Not planned</span>}</p>
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
     );
