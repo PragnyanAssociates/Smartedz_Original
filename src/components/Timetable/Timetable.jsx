@@ -37,6 +37,25 @@ import { CalendarDays, Clock, LayoutGrid, Plus, Trash2, Save, Download, Coffee, 
 
 const DAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat classes list by class name, preserving the
+// incoming order (the backend already returns them naturally sorted).
+function groupClassRows(classes = []) {
+  const map = new Map();
+  (classes || []).forEach(c => {
+    if (!map.has(c.className)) map.set(c.className, []);
+    map.get(c.className).push(c);
+  });
+  return Array.from(map.entries()).map(([className, rows]) => ({
+    className,
+    rows: [...rows].sort((x, y) => _natCmp(x.section || '', y.section || '')),
+    hasSections: rows.some(r => r.section)
+  }));
+}
+
 const fmtTime = (t) => {
   if (!t) return '';
   const [h, m] = t.split(':');
@@ -782,6 +801,23 @@ function GridTab({ data, fetchData, user, canEdit, ttAllowed, yearName }) {
 
   const [selectedClassId, setSelectedClassId] = useState(data.classes[0]?.id || '');
 
+  // ---- Pattern B (class, then section) for the Target Class picker ----
+  // selectedClassId still holds a single class_id, so the grid, save and
+  // download are unchanged.
+  const classGroups = useMemo(() => groupClassRows(data.classes), [data.classes]);
+  const selectedRow = useMemo(
+    () => (data.classes || []).find(c => String(c.id) === String(selectedClassId)) || null,
+    [data.classes, selectedClassId]
+  );
+  const selectedGroup = useMemo(
+    () => (selectedRow ? classGroups.find(g => g.className === selectedRow.className) || null : null),
+    [classGroups, selectedRow]
+  );
+  const pickClassName = (name) => {
+    const g = classGroups.find(x => x.className === name);
+    if (g) setSelectedClassId(g.rows[0].id);
+  };
+
   const initialMap = useMemo(() => {
     const map = {};
     data.entries
@@ -932,16 +968,33 @@ function GridTab({ data, fetchData, user, canEdit, ttAllowed, yearName }) {
       <div className="flex flex-col sm:flex-row gap-4 justify-between sm:items-end">
         <div className="flex flex-col gap-1.5 w-full sm:w-auto">
           <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Target Class</label>
-          <div className="relative w-full sm:w-48">
-            <select
-              value={selectedClassId}
-              onChange={e => setSelectedClassId(e.target.value)}
-              className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-3 pr-8 text-sm text-zinc-900 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 appearance-none transition-colors">
-              {data.classes.map(c => (
-                <option key={c.id} value={c.id}>{classLabel(c)}</option>
-              ))}
-            </select>
-            <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+            {/* Class */}
+            <div className="relative w-full sm:w-44">
+              <select
+                value={selectedRow ? selectedRow.className : ''}
+                onChange={e => pickClassName(e.target.value)}
+                className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-3 pr-8 text-sm text-zinc-900 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 appearance-none transition-colors">
+                {classGroups.map(g => (
+                  <option key={g.className} value={g.className}>{g.className}</option>
+                ))}
+              </select>
+              <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+            {/* Section - only when the chosen class has sections */}
+            {selectedGroup?.hasSections && (
+              <div className="relative w-full sm:w-36">
+                <select
+                  value={String(selectedClassId)}
+                  onChange={e => setSelectedClassId(e.target.value)}
+                  className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-3 pr-8 text-sm text-zinc-900 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 appearance-none transition-colors">
+                  {selectedGroup.rows.map(r => (
+                    <option key={r.id} value={r.id}>Section {r.section}</option>
+                  ))}
+                </select>
+                <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+            )}
           </div>
 
           {/* Per-class created / updated audit */}

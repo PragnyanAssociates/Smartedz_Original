@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { API_BASE_URL } from '../../apiConfig';
-import { Search, Users, Loader2, HelpCircle, X, ShieldCheck } from 'lucide-react';
+import { Search, Users, Loader2, HelpCircle, X, ShieldCheck, ChevronDown, GraduationCap } from 'lucide-react';
 import UserProfileDetail from './UserProfileDetail';
 
 // Numeric roll for ordering (non-numeric rolls sort last)
@@ -9,6 +9,28 @@ const rollNum = (s) => {
   const n = parseInt(s?.roll_no, 10);
   return isNaN(n) ? Number.POSITIVE_INFINITY : n;
 };
+
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat `classes` rows by class name. A no-section
+// class is a single row with section null/empty. `hasSections` drives whether
+// a section dropdown is shown.
+function groupClassRows(classes = []) {
+  const map = new Map();
+  (classes || []).forEach(c => {
+    if (!map.has(c.className)) map.set(c.className, []);
+    map.get(c.className).push(c);
+  });
+  const groups = Array.from(map.entries()).map(([className, rows]) => ({
+    className,
+    rows: [...rows].sort((x, y) => _natCmp(x.section || '', y.section || '')),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
 
 export default function Directory() {
   const { user } = useAuth();
@@ -20,7 +42,10 @@ export default function Directory() {
 
   // Filters
   const [activeRole, setActiveRole] = useState('All');
-  const [activeClass, setActiveClass] = useState('all');
+  // Pattern B class filter: a class NAME ('all' or e.g. "Class 2") plus a
+  // section ('all' = every section of that class, or a specific class_id row).
+  const [classFilter, setClassFilter]     = useState('all');
+  const [sectionFilter, setSectionFilter] = useState('all');
   const [search, setSearch] = useState('');
 
   const fetchData = useCallback(async () => {
@@ -97,6 +122,15 @@ export default function Directory() {
     [data.users]
   );
 
+  // Pattern B: classes grouped by name; the section dropdown shows only when
+  // the chosen class has sections. Filtering stays client-side.
+  const classGroups = useMemo(() => groupClassRows(data.classes), [data.classes]);
+  const activeGroup = useMemo(
+    () => (classFilter === 'all' ? null : classGroups.find(g => g.className === classFilter) || null),
+    [classGroups, classFilter]
+  );
+  const pickClassName = (name) => { setClassFilter(name); setSectionFilter('all'); };
+
   // Head-count per role tab (and the All total). Built from the active roll
   // only, so the numbers stay stable regardless of the search box — this is
   // what powers the "(218)" badges next to each tab.
@@ -112,8 +146,14 @@ export default function Directory() {
   const filteredUsers = useMemo(() => {
     let list = activeUsers;
     if (activeRole !== 'All') list = list.filter(u => u.role === activeRole);
-    if (activeRole === 'Student' && activeClass !== 'all') {
-      list = list.filter(u => String(u.class_id) === String(activeClass));
+    if (activeRole === 'Student' && classFilter !== 'all') {
+      const g = classGroups.find(x => x.className === classFilter);
+      const ids = g ? g.rows.map(r => String(r.id)) : [];
+      if (sectionFilter !== 'all') {
+        list = list.filter(u => String(u.class_id) === String(sectionFilter));
+      } else {
+        list = list.filter(u => ids.includes(String(u.class_id)));
+      }
     }
     if (search.trim()) {
       const q = search.toLowerCase();
@@ -132,7 +172,7 @@ export default function Directory() {
       list = [...list].sort((a, b) => (a.name || '').localeCompare(b.name || ''));
     }
     return list;
-  }, [activeUsers, activeRole, activeClass, search]);
+  }, [activeUsers, activeRole, classFilter, sectionFilter, classGroups, search]);
 
   if (selected) {
     return (
@@ -186,7 +226,7 @@ export default function Directory() {
             return (
               <button
                 key={role}
-                onClick={() => { setActiveRole(role); setActiveClass('all'); }}
+                onClick={() => { setActiveRole(role); setClassFilter('all'); setSectionFilter('all'); }}
                 className={`flex-1 sm:flex-none px-4 py-1.5 rounded text-[11px] font-semibold uppercase tracking-wider transition-colors whitespace-nowrap ${
                   isActive ? 'bg-white text-zinc-900 shadow-sm ring-1 ring-black/5' : 'text-zinc-500 hover:text-zinc-700'
                 }`}
@@ -201,35 +241,35 @@ export default function Directory() {
         </div>
       </div>
 
-      {/* Conditional Class Filter for Students */}
+      {/* Conditional Class Filter for Students — Pattern B: a class dropdown,
+          then a section dropdown that appears only when the class has sections. */}
       {activeRole === 'Student' && (
-        <div className="flex items-center gap-2 overflow-x-auto custom-scrollbar w-full pb-2 sm:pb-0 pt-1">
-          <button
-            onClick={() => setActiveClass('all')}
-            className={`h-8 px-4 rounded-md text-[11px] font-semibold ring-1 transition-colors whitespace-nowrap ${
-              activeClass === 'all'
-                ? 'bg-primary/10 text-primary ring-primary/20'
-                : 'bg-white text-zinc-600 ring-zinc-200 hover:bg-zinc-50'
-            }`}
-          >
-            All Classes
-          </button>
-          {data.classes.map(c => {
-            const isActive = String(activeClass) === String(c.id);
-            return (
-              <button
-                key={c.id}
-                onClick={() => setActiveClass(c.id)}
-                className={`h-8 px-4 rounded-md text-[11px] font-semibold ring-1 transition-colors whitespace-nowrap ${
-                  isActive
-                    ? 'bg-primary/10 text-primary ring-primary/20'
-                    : 'bg-white text-zinc-600 ring-zinc-200 hover:bg-zinc-50'
-                }`}
-              >
-                {c.className} {c.section ? `- ${c.section}` : ''}
-              </button>
-            );
-          })}
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 bg-zinc-50/50 p-2.5 rounded-md ring-1 ring-black/5 w-full pt-1">
+          <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-zinc-500 uppercase tracking-wider pl-1 shrink-0">
+            <GraduationCap className="size-3.5 shrink-0" /> Class Filter
+          </span>
+          <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+            {/* Class */}
+            <div className="relative w-full sm:w-48">
+              <select value={classFilter} onChange={e => pickClassName(e.target.value)}
+                className="h-8 w-full appearance-none rounded border border-zinc-200 bg-white pl-2.5 pr-7 text-xs font-medium text-zinc-700 outline-none focus:ring-1 focus:ring-primary/40 cursor-pointer">
+                <option value="all">All Classes</option>
+                {classGroups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
+              </select>
+              <ChevronDown className="size-3.5 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+            {/* Section - only when the chosen class has sections */}
+            {activeGroup?.hasSections && (
+              <div className="relative w-full sm:w-44">
+                <select value={sectionFilter} onChange={e => setSectionFilter(e.target.value)}
+                  className="h-8 w-full appearance-none rounded border border-zinc-200 bg-white pl-2.5 pr-7 text-xs font-medium text-zinc-700 outline-none focus:ring-1 focus:ring-primary/40 cursor-pointer">
+                  <option value="all">All Sections</option>
+                  {activeGroup.rows.map(r => <option key={r.id} value={r.id}>Section {r.section}</option>)}
+                </select>
+                <ChevronDown className="size-3.5 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+            )}
+          </div>
         </div>
       )}
 

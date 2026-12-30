@@ -187,6 +187,28 @@ export default function SyllabusLibrary({
   const activeClass = useMemo(() => classes.find(c => String(c.id) === String(filterClass)) || null, [classes, filterClass]);
   const openFolder  = useMemo(() => folders.find(f => f.id === openFolderId) || null, [folders, openFolderId]);
 
+  // ---- Pattern B (class, then section) --------------------------------
+  // sortedClasses is already in class order with sections A→Z, so grouping by
+  // name keeps that order. filterClass still holds a single class_id.
+  const classGroups = useMemo(() => {
+    const map = new Map();
+    sortedClasses.forEach(c => {
+      if (!map.has(c.className)) map.set(c.className, []);
+      map.get(c.className).push(c);
+    });
+    return Array.from(map.entries()).map(([className, rows]) => ({
+      className, rows, hasSections: rows.some(r => r.section)
+    }));
+  }, [sortedClasses]);
+  const filterGroup = useMemo(
+    () => (activeClass ? classGroups.find(g => g.className === activeClass.className) || null : null),
+    [classGroups, activeClass]
+  );
+  const pickFilterClassName = (name) => {
+    const g = classGroups.find(x => x.className === name);
+    if (g) onClassChange(String(g.rows[0].id));
+  };
+
   useEffect(() => {
     if (sortedClasses.length === 0) return;
     if (!sortedClasses.some(c => String(c.id) === String(filterClass))) onClassChange(String(sortedClasses[0].id));
@@ -263,13 +285,26 @@ export default function SyllabusLibrary({
         <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 w-full md:w-auto">
           <div className="flex items-center gap-2 w-full sm:w-auto">
             <span className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider shrink-0">Class:</span>
-            <div className="relative w-full sm:w-48">
-              <select value={filterClass} onChange={e => onClassChange(e.target.value)} disabled={sortedClasses.length === 0}
-                className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
-                {sortedClasses.length === 0 && <option value="">No classes</option>}
-                {sortedClasses.map(c => (<option key={c.id} value={String(c.id)}>{classLabel(c)}</option>))}
-              </select>
-              <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+              {/* Class */}
+              <div className="relative w-full sm:w-44">
+                <select value={activeClass ? activeClass.className : ''} onChange={e => pickFilterClassName(e.target.value)} disabled={classGroups.length === 0}
+                  className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+                  {classGroups.length === 0 && <option value="">No classes</option>}
+                  {classGroups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
+                </select>
+                <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+              {/* Section - only when the chosen class has sections */}
+              {filterGroup?.hasSections && (
+                <div className="relative w-full sm:w-36">
+                  <select value={String(filterClass)} onChange={e => onClassChange(e.target.value)}
+                    className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+                    {filterGroup.rows.map(r => <option key={r.id} value={String(r.id)}>Section {r.section}</option>)}
+                  </select>
+                  <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              )}
             </div>
           </div>
           {!openFolder && (
@@ -388,6 +423,23 @@ function FolderModal({ editing, syllabusType, classes, subjects, subjectClasses,
 
   const subjectName = subjects.find(s => String(s.id) === String(subjectId))?.name || '';
 
+  // Pattern B grouping for the modal's class picker (`classes` arrives already
+  // sorted from the parent). classId still holds a single class_id.
+  const modalGroups = useMemo(() => {
+    const map = new Map();
+    (classes || []).forEach(c => {
+      if (!map.has(c.className)) map.set(c.className, []);
+      map.get(c.className).push(c);
+    });
+    return Array.from(map.entries()).map(([className, rows]) => ({
+      className, rows, hasSections: rows.some(r => r.section)
+    }));
+  }, [classes]);
+  const classRow  = useMemo(() => (classes || []).find(c => String(c.id) === String(classId)) || null, [classes, classId]);
+  const modalGroup = useMemo(() => (classRow ? modalGroups.find(g => g.className === classRow.className) || null : null), [modalGroups, classRow]);
+  const pickModalClassName = (name) => { const g = modalGroups.find(x => x.className === name); setClassId(g ? String(g.rows[0].id) : ''); setSubjectId(''); };
+  const pickModalSectionId = (id) => { setClassId(String(id)); setSubjectId(''); };
+
   const submit = async (e) => {
     e.preventDefault();
     if (!classId || !subjectId) return alert('Select a class and a subject.');
@@ -433,13 +485,26 @@ function FolderModal({ editing, syllabusType, classes, subjects, subjectClasses,
 
             <div className="space-y-1.5">
               <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider flex items-center gap-1">Class <span className="text-red-500">*</span></label>
-              <div className="relative">
-                <select value={classId} required onChange={e => { setClassId(e.target.value); setSubjectId(''); }}
-                  className={`${inputCls} cursor-pointer appearance-none pr-8`}>
-                  <option value="">Select class</option>
-                  {classes.map(c => <option key={c.id} value={String(c.id)}>{classLabel(c)}</option>)}
-                </select>
-                <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <div className="flex flex-col sm:flex-row gap-2">
+                {/* Class */}
+                <div className="relative flex-1 min-w-0">
+                  <select value={classRow ? classRow.className : ''} required onChange={e => pickModalClassName(e.target.value)}
+                    className={`${inputCls} cursor-pointer appearance-none pr-8`}>
+                    <option value="">Select class</option>
+                    {modalGroups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
+                  </select>
+                  <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+                {/* Section - only when the chosen class has sections */}
+                {modalGroup?.hasSections && (
+                  <div className="relative flex-1 min-w-0">
+                    <select value={String(classId)} onChange={e => pickModalSectionId(e.target.value)}
+                      className={`${inputCls} cursor-pointer appearance-none pr-8`}>
+                      {modalGroup.rows.map(r => <option key={r.id} value={String(r.id)}>Section {r.section}</option>)}
+                    </select>
+                    <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+                )}
               </div>
             </div>
 

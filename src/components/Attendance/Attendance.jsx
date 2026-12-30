@@ -12,6 +12,26 @@ import AttendanceHistory from './AttendanceHistory';
 import AttendanceSettings from './AttendanceSettings';
 import { API_BASE_URL } from '../../apiConfig';
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat classes list by class name.
+function groupClassRows(classes = []) {
+  const map = new Map();
+  (classes || []).forEach(c => {
+    if (!map.has(c.className)) map.set(c.className, []);
+    map.get(c.className).push(c);
+  });
+  const groups = Array.from(map.entries()).map(([className, rows]) => ({
+    className,
+    rows: [...rows].sort((x, y) => _natCmp(x.section || '', y.section || '')),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
+
 // =====================================================================
 //  Attendance — Top-level container
 //  Tabs: Students · Teachers · [one tab per ELIGIBLE role].
@@ -442,6 +462,22 @@ function HistoryPicker({ category, role = null, label, academicYearId, yearName 
 
   const awaitingClass = category === 'students' && !classId && (!classesLoaded || classes.length > 0);
 
+  // ---- Pattern B (class, then section) --------------------------------
+  // classId still holds a single class_id — this only changes how it's picked.
+  const classGroups = useMemo(() => groupClassRows(classes), [classes]);
+  const activeClassMeta = useMemo(() => {
+    const c = (classes || []).find(x => String(x.id) === String(classId));
+    return c ? { className: c.className, section: c.section || '' } : { className: '', section: '' };
+  }, [classes, classId]);
+  const activeGroup = useMemo(
+    () => classGroups.find(g => g.className === activeClassMeta.className) || null,
+    [classGroups, activeClassMeta]
+  );
+  const pickClassName = (name) => {
+    const g = classGroups.find(x => x.className === name);
+    if (g) setClassId(String(g.rows[0].id));
+  };
+
   const resolveRange = useCallback(() => {
     if (mode === 'daily') return { from: day, to: day };
     if (mode === 'monthly') {
@@ -591,19 +627,32 @@ function HistoryPicker({ category, role = null, label, academicYearId, yearName 
         </div>
 
         <div className="flex items-center flex-wrap gap-2">
-          {category === 'students' && classes.length > 0 && (
-            <div className="relative shrink-0">
-              <select value={classId} onChange={e => setClassId(e.target.value)}
-                title="Class"
-                className="h-9 rounded-md border border-zinc-200 bg-white pl-3 pr-8 text-sm text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none transition-colors">
-                {classes.map(c => (
-                  <option key={c.id} value={c.id}>
-                    {c.className}{c.section ? ` - ${c.section}` : ''}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown className="size-3.5 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            </div>
+          {category === 'students' && classGroups.length > 0 && (
+            <>
+              <div className="relative shrink-0">
+                <select value={activeClassMeta.className} onChange={e => pickClassName(e.target.value)}
+                  title="Class"
+                  className="h-9 rounded-md border border-zinc-200 bg-white pl-3 pr-8 text-sm text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none transition-colors">
+                  {classGroups.map(g => (
+                    <option key={g.className} value={g.className}>{g.className}</option>
+                  ))}
+                </select>
+                <ChevronDown className="size-3.5 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+              {/* Section — only when the chosen class has sections */}
+              {activeGroup?.hasSections && (
+                <div className="relative shrink-0">
+                  <select value={String(classId)} onChange={e => setClassId(e.target.value)}
+                    title="Section"
+                    className="h-9 rounded-md border border-zinc-200 bg-white pl-3 pr-8 text-sm text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none transition-colors">
+                    {activeGroup.rows.map(r => (
+                      <option key={r.id} value={r.id}>Section {r.section}</option>
+                    ))}
+                  </select>
+                  <ChevronDown className="size-3.5 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              )}
+            </>
           )}
 
           {mode === 'daily' && (

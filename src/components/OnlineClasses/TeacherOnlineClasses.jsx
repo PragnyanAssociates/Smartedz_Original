@@ -60,6 +60,26 @@ async function openAuthedMedia(url) {
   }
 }
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat classes list by class name.
+function groupClassRows(classes = []) {
+  const map = new Map();
+  (classes || []).forEach(c => {
+    if (!map.has(c.className)) map.set(c.className, []);
+    map.get(c.className).push(c);
+  });
+  const groups = Array.from(map.entries()).map(([className, rows]) => ({
+    className,
+    rows: [...rows].sort((x, y) => _natCmp(x.section || '', y.section || '')),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
+
 // --- Helpers for 12h Time Logic ---
 const parseDateTimeToParts = (dtString) => {
   if (!dtString) {
@@ -91,7 +111,9 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
   const [query, setQuery] = useState('');
   const [view, setView] = useState('live');
   // List filters (client-side, over the already-loaded classes). '' = All.
-  const [classFilter, setClassFilter]     = useState('');
+  // Pattern B: classFilter holds a class NAME, sectionFilter a class_id.
+  const [classFilter, setClassFilter]     = useState('');  // class name ('' = all classes)
+  const [sectionFilter, setSectionFilter] = useState('');  // class_id   ('' = all sections)
   const [subjectFilter, setSubjectFilter] = useState('');
   const [teacherFilter, setTeacherFilter] = useState('');
   const [dbClasses, setDbClasses] = useState([]);
@@ -140,9 +162,22 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
 
   useEffect(() => { loadData(); }, [loadData]);
 
+  // ---- Pattern B (class, then section) for the list filter ----------
+  const classGroups = useMemo(() => groupClassRows(dbClasses), [dbClasses]);
+  const activeFilterGroup = useMemo(
+    () => classGroups.find(g => g.className === classFilter) || null,
+    [classGroups, classFilter]
+  );
+  const pickClassFilter = (name) => { setClassFilter(name); setSectionFilter(''); };
+
   const filtered = useMemo(() => {
     let list = classesList.filter(c => c.class_type === view);
-    if (classFilter)   list = list.filter(c => String(c.class_id) === String(classFilter));
+    if (classFilter) {
+      const g = classGroups.find(x => x.className === classFilter);
+      const ids = g ? g.rows.map(r => String(r.id)) : [];
+      if (sectionFilter) list = list.filter(c => String(c.class_id) === String(sectionFilter));
+      else               list = list.filter(c => ids.includes(String(c.class_id)));
+    }
     if (subjectFilter) list = list.filter(c => String(c.subject_id) === String(subjectFilter));
     if (teacherFilter) list = list.filter(c => String(c.teacher_id) === String(teacherFilter));
     if (query.trim()) {
@@ -155,7 +190,7 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
       );
     }
     return list;
-  }, [classesList, view, query, classFilter, subjectFilter, teacherFilter]);
+  }, [classesList, view, query, classFilter, sectionFilter, subjectFilter, teacherFilter, classGroups]);
 
   // Teachers narrowed to the chosen subject in the form — same rule as the
   // Timetable: offered only if that subject is in their teaching assignments.
@@ -171,8 +206,24 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
     return list;
   }, [teachers, teacherSubjects, form.subject_id, form.teacher_id]);
 
-  const hasActiveFilter = Boolean(query.trim() || classFilter || subjectFilter || teacherFilter);
+  const hasActiveFilter = Boolean(query.trim() || classFilter || sectionFilter || subjectFilter || teacherFilter);
   const classLabel = (c) => `${c.className}${c.section ? ` - ${c.section}` : ''}`;
+
+  // ---- Pattern B for the create/edit modal's Class Group field ------
+  // form.class_id holds a single class_id, or '' for "All Classes".
+  const formClassMeta = useMemo(() => {
+    const c = (dbClasses || []).find(x => String(x.id) === String(form.class_id));
+    return c ? { className: c.className, section: c.section || '' } : { className: '', section: '' };
+  }, [dbClasses, form.class_id]);
+  const formClassGroup = useMemo(
+    () => classGroups.find(g => g.className === formClassMeta.className) || null,
+    [classGroups, formClassMeta]
+  );
+  const pickFormClassName = (name) => {
+    if (!name) { setForm(f => ({ ...f, class_id: '' })); return; }   // All Classes
+    const g = classGroups.find(x => x.className === name);
+    setForm(f => ({ ...f, class_id: g ? String(g.rows[0].id) : '' }));
+  };
 
   const openCreate = () => {
     setEditingItem(null);
@@ -294,16 +345,27 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
             className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-9 pr-4 text-sm outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors placeholder:text-zinc-400" />
         </div>
 
-        {/* Class + Subject filters (apply to the current tab) */}
+        {/* Class + Section + Subject filters (apply to the current tab) */}
         <div className="grid grid-cols-2 sm:flex sm:flex-row gap-3 w-full sm:w-auto">
           <div className="relative w-full sm:w-40">
-            <select value={classFilter} onChange={e => setClassFilter(e.target.value)}
+            <select value={classFilter} onChange={e => pickClassFilter(e.target.value)}
               className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
               <option value="">All Classes</option>
-              {dbClasses.map(c => <option key={c.id} value={String(c.id)}>{classLabel(c)}</option>)}
+              {classGroups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
             </select>
             <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
+          {/* Section — only when the chosen class has sections */}
+          {activeFilterGroup?.hasSections && (
+            <div className="relative w-full sm:w-36">
+              <select value={sectionFilter} onChange={e => setSectionFilter(e.target.value)}
+                className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+                <option value="">All Sections</option>
+                {activeFilterGroup.rows.map(r => <option key={r.id} value={String(r.id)}>Section {r.section}</option>)}
+              </select>
+              <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+          )}
           <div className="relative w-full sm:w-40">
             <select value={subjectFilter} onChange={e => setSubjectFilter(e.target.value)}
               className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
@@ -487,7 +549,30 @@ export default function TeacherOnlineClasses({ canEdit = false, canDelete = fals
                 {!editingItem && <Field label="Class Type" type="select" value={form.class_type} onChange={v => setForm({...form, class_type: v})} options={[ {value: 'live', label: 'Live Class'}, {value: 'recorded', label: 'Recorded Class'} ]} />}
                 <Field label="Class Title" required placeholder="e.g. Algebra Review" value={form.title} onChange={v => setForm({...form, title: v})} />
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
-                  <Field label="Class Group" type="select" value={form.class_id} onChange={v => setForm({...form, class_id: v})} options={[ {value: '', label: 'All Classes'}, ...dbClasses.map(c => ({value: String(c.id), label: classLabel(c)})) ]} />
+                  <div className="space-y-1.5 w-full">
+                    <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Class Group</label>
+                    <div className="relative">
+                      <select value={formClassMeta.className} onChange={e => pickFormClassName(e.target.value)}
+                        className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer appearance-none shadow-sm transition-colors">
+                        <option value="">All Classes</option>
+                        {classGroups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
+                      </select>
+                      <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    </div>
+                  </div>
+                  {/* Section — only when the chosen class has sections */}
+                  {formClassGroup?.hasSections && (
+                    <div className="space-y-1.5 w-full">
+                      <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Section <span className="text-red-500">*</span></label>
+                      <div className="relative">
+                        <select value={String(form.class_id)} onChange={e => setForm({...form, class_id: e.target.value})}
+                          className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer appearance-none shadow-sm transition-colors">
+                          {formClassGroup.rows.map(r => <option key={r.id} value={r.id}>Section {r.section}</option>)}
+                        </select>
+                        <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      </div>
+                    </div>
+                  )}
                   <Field label="Subject" type="select" required value={form.subject_id}
                     onChange={v => setForm(prev => {
                       const next = { ...prev, subject_id: v };

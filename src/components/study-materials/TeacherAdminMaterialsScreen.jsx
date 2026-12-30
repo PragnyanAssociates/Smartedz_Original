@@ -37,6 +37,26 @@ const getCardAesthetics = (type) => {
   }
 };
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat classes list by class name.
+function groupClassRows(classes = []) {
+  const map = new Map();
+  (classes || []).forEach(c => {
+    if (!map.has(c.className)) map.set(c.className, []);
+    map.get(c.className).push(c);
+  });
+  const groups = Array.from(map.entries()).map(([className, rows]) => ({
+    className,
+    rows: [...rows].sort((x, y) => _natCmp(x.section || '', y.section || '')),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
+
 // =====================================================================
 //  File helpers - shared by the card and the detail modal.
 //
@@ -186,7 +206,9 @@ export default function TeacherAdminMaterialsScreen() {
   const setView = (m) => { setViewMode(m); try { localStorage.setItem('smartedz:smView', m); } catch (_) {} };
   
   // List filters (client-side, over the already-loaded materials). '' = All.
-  const [classFilter, setClassFilter] = useState("");
+  // Pattern B: classFilter holds a class NAME, sectionFilter a class_id.
+  const [classFilter, setClassFilter] = useState("");     // class name ('' = all classes)
+  const [sectionFilter, setSectionFilter] = useState(""); // class_id   ('' = all sections)
   const [subjectFilter, setSubjectFilter] = useState("");
   const [teacherFilter, setTeacherFilter] = useState("");
 
@@ -237,9 +259,22 @@ export default function TeacherAdminMaterialsScreen() {
 
   const classLabel = (c) => `${c.className}${c.section ? ' - ' + c.section : ''}`;
 
+  // ---- Pattern B (class, then section) for the list filter ------------
+  const classGroups = useMemo(() => groupClassRows(dbClasses), [dbClasses]);
+  const activeFilterGroup = useMemo(
+    () => classGroups.find(g => g.className === classFilter) || null,
+    [classGroups, classFilter]
+  );
+  const pickClassFilter = (name) => { setClassFilter(name); setSectionFilter(""); };
+
   const filteredMaterials = useMemo(() => {
     let list = materials;
-    if (classFilter)   list = list.filter(m => String(m.class_id) === String(classFilter));
+    if (classFilter) {
+      const g = classGroups.find(x => x.className === classFilter);
+      const ids = g ? g.rows.map(r => String(r.id)) : [];
+      if (sectionFilter) list = list.filter(m => String(m.class_id) === String(sectionFilter));
+      else               list = list.filter(m => ids.includes(String(m.class_id)));
+    }
     if (subjectFilter) list = list.filter(m => String(m.subject_id) === String(subjectFilter));
     if (teacherFilter) list = list.filter(m => String(m.teacher_id) === String(teacherFilter));
     const q = query.toLowerCase().trim();
@@ -252,9 +287,9 @@ export default function TeacherAdminMaterialsScreen() {
       );
     }
     return list;
-  }, [materials, query, classFilter, subjectFilter, teacherFilter]);
+  }, [materials, query, classFilter, sectionFilter, subjectFilter, teacherFilter, classGroups]);
 
-  const hasActiveFilter = Boolean(query.trim() || classFilter || subjectFilter || teacherFilter);
+  const hasActiveFilter = Boolean(query.trim() || classFilter || sectionFilter || subjectFilter || teacherFilter);
 
   return (
     <div className="w-full py-6 lg:py-8 px-4 sm:px-6 lg:px-8 xl:px-10 2xl:px-12 space-y-4 sm:space-y-6 animate-in fade-in duration-300 flex flex-col flex-1 min-h-[calc(100vh-64px)]">
@@ -276,16 +311,27 @@ export default function TeacherAdminMaterialsScreen() {
           <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search materials..."
             className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-9 pr-4 text-sm outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors placeholder:text-zinc-400" />
         </div>
-        {/* Class + Subject filters */}
+        {/* Class + Section + Subject filters */}
         <div className="grid grid-cols-2 sm:flex sm:flex-row gap-3 w-full sm:w-auto">
           <div className="relative w-full sm:w-44">
-            <select value={classFilter} onChange={e => setClassFilter(e.target.value)}
+            <select value={classFilter} onChange={e => pickClassFilter(e.target.value)}
               className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
               <option value="">All Classes</option>
-              {dbClasses.map(c => <option key={c.id} value={String(c.id)}>{classLabel(c)}</option>)}
+              {classGroups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
             </select>
             <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
+          {/* Section — only when the chosen class has sections */}
+          {activeFilterGroup?.hasSections && (
+            <div className="relative w-full sm:w-40">
+              <select value={sectionFilter} onChange={e => setSectionFilter(e.target.value)}
+                className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+                <option value="">All Sections</option>
+                {activeFilterGroup.rows.map(r => <option key={r.id} value={String(r.id)}>Section {r.section}</option>)}
+              </select>
+              <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+          )}
           <div className="relative w-full sm:w-44">
             <select value={subjectFilter} onChange={e => setSubjectFilter(e.target.value)}
               className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
@@ -674,6 +720,22 @@ const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects, d
   // a teacher is offered only if that subject is in their teaching
   // assignments. No subject picked yet -> show all teachers. An already-
   // assigned teacher stays in the list even if they no longer match (edit).
+  // ---- Pattern B (class, then section) for the form ------------------
+  // formData.class_id still holds a single class_id.
+  const classGroups = useMemo(() => groupClassRows(dbClasses), [dbClasses]);
+  const activeClassMeta = useMemo(() => {
+    const c = (dbClasses || []).find(x => String(x.id) === String(formData.class_id));
+    return c ? { className: c.className, section: c.section || '' } : { className: '', section: '' };
+  }, [dbClasses, formData.class_id]);
+  const activeGroup = useMemo(
+    () => classGroups.find(g => g.className === activeClassMeta.className) || null,
+    [classGroups, activeClassMeta]
+  );
+  const pickClassName = (name) => {
+    const g = classGroups.find(x => x.className === name);
+    setFormData(prev => ({ ...prev, class_id: g ? String(g.rows[0].id) : '' }));
+  };
+
   const teacherOptions = useMemo(() => {
     const base = dbTeachers || [];
     const sid = parseInt(formData.subject_id, 10);
@@ -759,15 +821,30 @@ const MaterialFormModal = ({ material, onClose, onSave, dbClasses, dbSubjects, d
               <div className="space-y-1.5">
                 <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider flex items-center gap-1">Class <span className="text-red-500">*</span></label>
                 <div className="relative">
-                  <select value={formData.class_id} onChange={e => setFormData({...formData, class_id: e.target.value})} className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors" required>
+                  <select value={activeClassMeta.className} onChange={e => pickClassName(e.target.value)} className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors" required>
                     <option value="" disabled>Select Class</option>
-                    {dbClasses.map(c => (
-                      <option key={c.id} value={c.id}>{c.className} {c.section || ''}</option>
+                    {classGroups.map(g => (
+                      <option key={g.className} value={g.className}>{g.className}</option>
                     ))}
                   </select>
                   <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
               </div>
+
+              {/* Section — only when the chosen class has sections */}
+              {activeGroup?.hasSections && (
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider flex items-center gap-1">Section <span className="text-red-500">*</span></label>
+                  <div className="relative">
+                    <select value={String(formData.class_id)} onChange={e => setFormData({...formData, class_id: e.target.value})} className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors" required>
+                      {activeGroup.rows.map(r => (
+                        <option key={r.id} value={r.id}>Section {r.section}</option>
+                      ))}
+                    </select>
+                    <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+                </div>
+              )}
 
               <div className="space-y-1.5">
                 <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider flex items-center gap-1">Subject <span className="text-red-500">*</span></label>

@@ -40,6 +40,10 @@ const fmtDMY = (v) => {
 const todayISO = () => new Date().toISOString().slice(0, 10);
 const isOverdue = (row) => row.status === 'issued' && row.due_date && row.due_date < todayISO();
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
 const fileToDataUrl = (file, maxMB) => new Promise((resolve, reject) => {
   if (file.size > maxMB * 1024 * 1024) { reject(new Error(`"${file.name}" is over ${maxMB} MB.`)); return; }
   const r = new FileReader();
@@ -860,7 +864,9 @@ function BookModal({ editing, onClose, onSaved }) {
 function IssueModal({ book, instId, onClose, onSaved }) {
   const [members, setMembers] = useState([]);
   const [role, setRole] = useState('');
-  const [classFilter, setClassFilter] = useState('');
+  // Pattern B class filter (students only): a class NAME + a section.
+  const [classNameFilter, setClassNameFilter] = useState('');
+  const [sectionFilter, setSectionFilter] = useState('');
   const [memberId, setMemberId] = useState('');
   const [issueDate, setIssueDate] = useState(todayISO());
   const [dueDate, setDueDate] = useState('');
@@ -877,18 +883,37 @@ function IssueModal({ book, instId, onClose, onSaved }) {
   const classLabel = (m) => (m.className ? `${m.className}${m.section ? ' - ' + m.section : ''}` : '');
   const roles = useMemo(() => [...new Set(members.map(m => (m.role || '').trim()).filter(Boolean))].sort(), [members]);
   const isStudentRole = /student/i.test(role);
-  const classesForRole = useMemo(() =>
-    isStudentRole ? [...new Set(members.filter(m => m.role === role).map(classLabel).filter(Boolean))].sort() : [],
-    [members, role, isStudentRole]);
+
+  // Pattern B: the selected role's students grouped by class name, each with
+  // the sections that actually have students. hasSections drives the section
+  // dropdown.
+  const classGroups = useMemo(() => {
+    if (!isStudentRole) return [];
+    const map = new Map();
+    members.filter(m => m.role === role && m.className).forEach(m => {
+      if (!map.has(m.className)) map.set(m.className, new Set());
+      if (m.section) map.get(m.className).add(m.section);
+    });
+    return Array.from(map.entries())
+      .map(([className, secs]) => ({ className, sections: [...secs].sort(_natCmp), hasSections: secs.size > 0 }))
+      .sort((a, b) => _natCmp(a.className, b.className));
+  }, [members, role, isStudentRole]);
+  const activeGroup = useMemo(
+    () => (classNameFilter ? classGroups.find(g => g.className === classNameFilter) || null : null),
+    [classGroups, classNameFilter]
+  );
 
   const memberOptions = useMemo(() => {
     let list = members.filter(m => !role || m.role === role);
-    if (isStudentRole && classFilter) list = list.filter(m => classLabel(m) === classFilter);
+    if (isStudentRole && classNameFilter) {
+      list = list.filter(m => m.className === classNameFilter);
+      if (sectionFilter) list = list.filter(m => (m.section || '') === sectionFilter);
+    }
     return list.map(m => ({
       value: String(m.id), label: m.name,
       sub: [m.roll_no ? `Roll ${m.roll_no}` : null, classLabel(m) || null].filter(Boolean).join(' · ')
     }));
-  }, [members, role, classFilter, isStudentRole]);
+  }, [members, role, classNameFilter, sectionFilter, isStudentRole]);
 
   useEffect(() => { if (memberId && !memberOptions.some(o => o.value === memberId)) setMemberId(''); }, [memberOptions]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -922,7 +947,7 @@ function IssueModal({ book, instId, onClose, onSaved }) {
             <div className="space-y-1.5">
               <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Role <span className="text-red-500">*</span></label>
               <div className="relative">
-                <select value={role} onChange={e => { setRole(e.target.value); setClassFilter(''); setMemberId(''); }}
+                <select value={role} onChange={e => { setRole(e.target.value); setClassNameFilter(''); setSectionFilter(''); setMemberId(''); }}
                   className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 appearance-none shadow-sm transition-colors cursor-pointer">
                   <option value="">Select a role…</option>
                   {roles.map(r => <option key={r} value={r}>{r}</option>)}
@@ -931,17 +956,30 @@ function IssueModal({ book, instId, onClose, onSaved }) {
               </div>
             </div>
 
-            {/* Class filter — students only */}
-            {isStudentRole && classesForRole.length > 0 && (
+            {/* Class filter — students only. Pattern B: class, then section
+                (section dropdown shows only when the class has sections). */}
+            {isStudentRole && classGroups.length > 0 && (
               <div className="space-y-1.5">
                 <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Class</label>
-                <div className="relative">
-                  <select value={classFilter} onChange={e => { setClassFilter(e.target.value); setMemberId(''); }}
-                    className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 appearance-none shadow-sm transition-colors cursor-pointer">
-                    <option value="">All classes</option>
-                    {classesForRole.map(c => <option key={c} value={c}>{c}</option>)}
-                  </select>
-                  <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="relative flex-1 min-w-0">
+                    <select value={classNameFilter} onChange={e => { setClassNameFilter(e.target.value); setSectionFilter(''); setMemberId(''); }}
+                      className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 appearance-none shadow-sm transition-colors cursor-pointer">
+                      <option value="">All classes</option>
+                      {classGroups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
+                    </select>
+                    <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+                  {activeGroup?.hasSections && (
+                    <div className="relative flex-1 min-w-0">
+                      <select value={sectionFilter} onChange={e => { setSectionFilter(e.target.value); setMemberId(''); }}
+                        className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 appearance-none shadow-sm transition-colors cursor-pointer">
+                        <option value="">All sections</option>
+                        {activeGroup.sections.map(s => <option key={s} value={s}>Section {s}</option>)}
+                      </select>
+                      <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    </div>
+                  )}
                 </div>
               </div>
             )}

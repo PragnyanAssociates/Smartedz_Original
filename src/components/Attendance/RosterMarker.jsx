@@ -20,6 +20,26 @@ const STATUS_OPTIONS = [
   { code: 'A', label: 'A', full: 'Absent',  cls: 'bg-red-600 border-red-600 text-white shadow-sm',          idle: 'bg-white border-zinc-200 text-zinc-400 hover:border-red-300 hover:text-red-600 hover:bg-red-50' }
 ];
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat classes list by class name.
+function groupClassRows(classes = []) {
+  const map = new Map();
+  (classes || []).forEach(c => {
+    if (!map.has(c.className)) map.set(c.className, []);
+    map.get(c.className).push(c);
+  });
+  const groups = Array.from(map.entries()).map(([className, rows]) => ({
+    className,
+    rows: [...rows].sort((x, y) => _natCmp(x.section || '', y.section || '')),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
+
 // Backend (e.g. Railway) stores marked_at / updated_at in UTC as a naive
 // string. Tag it as UTC so the browser localises it.
 const fmtDateTime = (s) => {
@@ -111,6 +131,23 @@ export default function RosterMarker({ category, role = null, label }) {
   }, [classes, category, classId]);
 
   const awaitingClass = category === 'students' && !classId && (!classesLoaded || classes.length > 0);
+
+  // ---- Pattern B (class, then section) --------------------------------
+  // classId still holds a single class_id, so loadRoster / the mark payload
+  // are unchanged — this only changes how the class is chosen.
+  const classGroups = useMemo(() => groupClassRows(classes), [classes]);
+  const activeClassMeta = useMemo(() => {
+    const c = (classes || []).find(x => String(x.id) === String(classId));
+    return c ? { className: c.className, section: c.section || '' } : { className: '', section: '' };
+  }, [classes, classId]);
+  const activeGroup = useMemo(
+    () => classGroups.find(g => g.className === activeClassMeta.className) || null,
+    [classGroups, activeClassMeta]
+  );
+  const pickClassName = (name) => {
+    const g = classGroups.find(x => x.className === name);
+    if (g) setClassId(String(g.rows[0].id));
+  };
 
   // -----------------------------------------------------------------
   // Load roster
@@ -299,33 +336,49 @@ export default function RosterMarker({ category, role = null, label }) {
 
       {/* Filter bar - Optimized for Mobile Grid */}
       <div className="bg-white border border-zinc-200 rounded-lg p-3 sm:p-5 shadow-sm">
-        <div className="grid grid-cols-2 sm:flex sm:flex-row lg:flex-nowrap gap-3 sm:gap-4 items-end">
+        <div className="flex flex-col sm:flex-row sm:flex-wrap lg:flex-nowrap gap-3 sm:gap-4 sm:items-end">
 
-          <Field label="Date" icon={Calendar} className={category === 'students' ? 'col-span-1' : 'col-span-2 sm:col-span-1'}>
-            <input type="date" value={date} max={today}
-              onChange={e => setDate(e.target.value)}
-              className="h-9 w-full rounded-md border border-zinc-200 bg-white px-2 sm:px-3 text-xs sm:text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-colors" />
-          </Field>
-
-          {category === 'students' && (
-            <Field label="Class" className="col-span-1">
-              <div className="relative w-full">
-                <select value={classId} onChange={e => setClassId(e.target.value)}
-                  className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-2 sm:pl-3 pr-6 text-xs sm:text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none transition-colors">
-                  {classes.map(c => (
-                    <option key={c.id} value={c.id}>
-                      {c.className}{c.section ? ` - ${c.section}` : ''}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown className="size-3.5 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-              </div>
+          {/* Date + Class + Section — the pickers stay grouped together */}
+          <div className="grid grid-cols-2 sm:flex sm:flex-row gap-3 sm:gap-4 sm:items-end">
+            <Field label="Date" icon={Calendar} className={category === 'students' ? 'col-span-1' : 'col-span-2 sm:col-span-1'}>
+              <input type="date" value={date} max={today}
+                onChange={e => setDate(e.target.value)}
+                className="h-9 w-full rounded-md border border-zinc-200 bg-white px-2 sm:px-3 text-xs sm:text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-colors" />
             </Field>
-          )}
 
-          {/* Search and action buttons share a row on mobile */}
-          <div className="col-span-2 sm:flex-1 flex gap-2 items-end">
-            <Field label="Search" className="flex-1">
+            {category === 'students' && (
+              <Field label="Class" className="col-span-1 sm:min-w-[140px]">
+                <div className="relative w-full">
+                  <select value={activeClassMeta.className} onChange={e => pickClassName(e.target.value)}
+                    className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-2 sm:pl-3 pr-6 text-xs sm:text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none transition-colors">
+                    {classGroups.map(g => (
+                      <option key={g.className} value={g.className}>{g.className}</option>
+                    ))}
+                  </select>
+                  <ChevronDown className="size-3.5 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              </Field>
+            )}
+
+            {/* Section — only shown when the chosen class actually has sections */}
+            {category === 'students' && activeGroup?.hasSections && (
+              <Field label="Section" className="col-span-2 sm:col-span-1 sm:min-w-[130px]">
+                <div className="relative w-full">
+                  <select value={String(classId)} onChange={e => setClassId(e.target.value)}
+                    className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-2 sm:pl-3 pr-6 text-xs sm:text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none transition-colors">
+                    {activeGroup.rows.map(r => (
+                      <option key={r.id} value={r.id}>Section {r.section}</option>
+                    ))}
+                  </select>
+                  <ChevronDown className="size-3.5 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              </Field>
+            )}
+          </div>
+
+          {/* Search + action buttons — search kept compact so the pickers have room */}
+          <div className="flex gap-2 items-end w-full sm:flex-1 lg:flex-none lg:ml-auto">
+            <Field label="Search" className="flex-1 lg:flex-none lg:!w-52">
               <div className="relative w-full">
                 <Search className="size-4 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input placeholder="Search..." value={search}

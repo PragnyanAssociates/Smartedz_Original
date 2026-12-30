@@ -11,6 +11,27 @@ import {
 // =====================================================================
 //  Constants & Helpers
 // =====================================================================
+
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat classes list by class name.
+function groupClassRows(classes = []) {
+  const map = new Map();
+  (classes || []).forEach(c => {
+    if (!map.has(c.className)) map.set(c.className, []);
+    map.get(c.className).push(c);
+  });
+  const groups = Array.from(map.entries()).map(([className, rows]) => ({
+    className,
+    rows: [...rows].sort((x, y) => _natCmp(x.section || '', y.section || '')),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
+
 const RES_TYPES = [
   { value: 'video', label: 'Video', icon: Video, color: 'text-zinc-600', bg: 'bg-zinc-100' },
   { value: 'pdf',   label: 'PDF Document', icon: FileText, color: 'text-zinc-600', bg: 'bg-zinc-100' },
@@ -104,7 +125,9 @@ export default function TeacherLabs({ canManage = true }) {
   const [query, setQuery] = useState('');
   
   // List filters (client-side, over the already-loaded labs). '' = All.
-  const [classFilter, setClassFilter]     = useState('');
+  // Pattern B: classFilter holds a class NAME, sectionFilter a class_id.
+  const [classFilter, setClassFilter]     = useState('');  // class name ('' = all classes)
+  const [sectionFilter, setSectionFilter] = useState('');  // class_id   ('' = all sections)
   const [subjectFilter, setSubjectFilter] = useState('');
   const [teacherFilter, setTeacherFilter] = useState('');
   
@@ -186,33 +209,69 @@ export default function TeacherLabs({ canManage = true }) {
     });
   }, [subjects, subjectClasses, form.class_id]);
 
+  // ---- Pattern B (class, then section) for the list filter ----------
+  const classGroups = useMemo(() => groupClassRows(classes), [classes]);
+  const activeFilterGroup = useMemo(
+    () => classGroups.find(g => g.className === classFilter) || null,
+    [classGroups, classFilter]
+  );
+  // The class_ids the current class/section filter resolves to.
+  const effFilterCids = useMemo(() => {
+    if (!classFilter) return [];
+    if (sectionFilter) return [parseInt(sectionFilter, 10)];
+    return activeFilterGroup ? activeFilterGroup.rows.map(r => parseInt(r.id, 10)) : [];
+  }, [classFilter, sectionFilter, activeFilterGroup]);
+
+  // Subject still offered for the filter's class(es)? (no links = all classes)
+  const subjectValidForFilter = useCallback((subjId) => {
+    const links = subjectClasses[parseInt(subjId, 10)];
+    if (!links || links.length === 0) return true;
+    if (effFilterCids.length === 0) return true;
+    return links.some(cid => effFilterCids.includes(cid));
+  }, [subjectClasses, effFilterCids]);
+
   // Subject options for the Subject filter - narrowed to the selected class
-  // filter (a subject with no class links counts as "all classes"), matching
-  // the create/edit form's behaviour.
+  // filter (a subject with no class links counts as "all classes").
   const subjectFilterOptions = useMemo(() => {
     if (!classFilter) return subjects;
-    const cid = parseInt(classFilter, 10);
     return subjects.filter(s => {
       const links = subjectClasses[s.id];
-      return !links || links.length === 0 || links.includes(cid);
+      if (!links || links.length === 0) return true;
+      return effFilterCids.some(cid => links.includes(cid));
     });
-  }, [subjects, subjectClasses, classFilter]);
+  }, [subjects, subjectClasses, classFilter, effFilterCids]);
 
-  // Changing the class clears the subject filter only if that subject isn't
-  // offered for the newly-chosen class.
-  const onClassFilterChange = (v) => {
-    setClassFilter(v);
-    if (v && subjectFilter) {
-      const cid = parseInt(v, 10);
+  // Changing the class picks the class name and resets the section; the subject
+  // filter is cleared only if it's no longer offered for the new class.
+  const onClassFilterChange = (name) => {
+    setClassFilter(name);
+    setSectionFilter('');
+    if (name && subjectFilter) {
+      const g = classGroups.find(x => x.className === name);
+      const cids = g ? g.rows.map(r => parseInt(r.id, 10)) : [];
       const links = subjectClasses[parseInt(subjectFilter, 10)];
-      const stillValid = !links || links.length === 0 || links.includes(cid);
+      const stillValid = !links || links.length === 0 || cids.some(cid => links.includes(cid));
+      if (!stillValid) setSubjectFilter('');
+    }
+  };
+  // Narrowing to one section may drop the chosen subject too.
+  const onSectionFilterChange = (cid) => {
+    setSectionFilter(cid);
+    if (cid && subjectFilter) {
+      const links = subjectClasses[parseInt(subjectFilter, 10)];
+      const stillValid = !links || links.length === 0 || links.includes(parseInt(cid, 10));
       if (!stillValid) setSubjectFilter('');
     }
   };
 
   const filtered = useMemo(() => {
     let list = labs;
-    if (classFilter)   list = list.filter(l => String(l.class_id) === String(classFilter));
+    if (classFilter) {
+      const g = classGroups.find(x => x.className === classFilter);
+      const ids = g ? g.rows.map(r => String(r.id)) : [];
+      if (sectionFilter) list = list.filter(l => String(l.class_id) === String(sectionFilter));
+      else               list = list.filter(l => ids.includes(String(l.class_id)));
+    }
     if (subjectFilter) list = list.filter(l => String(l.subject_id) === String(subjectFilter));
     if (teacherFilter) list = list.filter(l => String(l.teacher_id) === String(teacherFilter));
     const q = query.toLowerCase().trim();
@@ -225,10 +284,26 @@ export default function TeacherLabs({ canManage = true }) {
       );
     }
     return list;
-  }, [labs, query, classFilter, subjectFilter, teacherFilter]);
+  }, [labs, query, classFilter, sectionFilter, subjectFilter, teacherFilter, classGroups]);
 
-  const hasActiveFilter = Boolean(query.trim() || classFilter || subjectFilter || teacherFilter);
+  const hasActiveFilter = Boolean(query.trim() || classFilter || sectionFilter || subjectFilter || teacherFilter);
   const classLabel = (c) => `${c.className}${c.section ? ' - ' + c.section : ''}`;
+
+  // ---- Pattern B for the create/edit modal's Class field ------------
+  const formClassMeta = useMemo(() => {
+    const c = (classes || []).find(x => String(x.id) === String(form.class_id));
+    return c ? { className: c.className, section: c.section || '' } : { className: '', section: '' };
+  }, [classes, form.class_id]);
+  const formClassGroup = useMemo(
+    () => classGroups.find(g => g.className === formClassMeta.className) || null,
+    [classGroups, formClassMeta]
+  );
+  // Picking a class name jumps to its first row and clears the subject (as the
+  // old single Class select did on every change).
+  const pickFormClassName = (name) => {
+    const g = classGroups.find(x => x.className === name);
+    setForm(f => ({ ...f, class_id: g ? String(g.rows[0].id) : '', subject_id: '' }));
+  };
 
   // --- Modal / Resource Helpers ---
   const openCreate = () => {
@@ -363,16 +438,31 @@ export default function TeacherLabs({ canManage = true }) {
               <div className="space-y-1.5">
                 <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Class <span className="text-red-500">*</span></label>
                 <div className="relative">
-                  <select value={form.class_id} onChange={e => setForm({ ...form, class_id: e.target.value, subject_id: '' })}
+                  <select value={formClassMeta.className} onChange={e => pickFormClassName(e.target.value)}
                     className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 appearance-none shadow-sm cursor-pointer transition-colors" required>
                     <option value="" disabled>Select a class</option>
-                    {classes.map(c => (
-                      <option key={c.id} value={String(c.id)}>{classLabel(c)}</option>
+                    {classGroups.map(g => (
+                      <option key={g.className} value={g.className}>{g.className}</option>
                     ))}
                   </select>
                   <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
               </div>
+              {/* Section — only when the chosen class has sections */}
+              {formClassGroup?.hasSections && (
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Section <span className="text-red-500">*</span></label>
+                  <div className="relative">
+                    <select value={String(form.class_id)} onChange={e => setForm({ ...form, class_id: e.target.value, subject_id: '' })}
+                      className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 appearance-none shadow-sm cursor-pointer transition-colors" required>
+                      {formClassGroup.rows.map(r => (
+                        <option key={r.id} value={r.id}>Section {r.section}</option>
+                      ))}
+                    </select>
+                    <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+                </div>
+              )}
               <div className="space-y-1.5">
                 <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Subject</label>
                 <div className="relative">
@@ -566,10 +656,21 @@ export default function TeacherLabs({ canManage = true }) {
             <select value={classFilter} onChange={e => onClassFilterChange(e.target.value)}
               className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
               <option value="">All Classes</option>
-              {classes.map(c => <option key={c.id} value={String(c.id)}>{classLabel(c)}</option>)}
+              {classGroups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
             </select>
             <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
+          {/* Section — only when the chosen class has sections */}
+          {activeFilterGroup?.hasSections && (
+            <div className="relative w-full sm:w-36">
+              <select value={sectionFilter} onChange={e => onSectionFilterChange(e.target.value)}
+                className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+                <option value="">All Sections</option>
+                {activeFilterGroup.rows.map(r => <option key={r.id} value={String(r.id)}>Section {r.section}</option>)}
+              </select>
+              <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+          )}
           <div className="relative w-full sm:w-40">
             <select value={subjectFilter} onChange={e => setSubjectFilter(e.target.value)}
               className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">

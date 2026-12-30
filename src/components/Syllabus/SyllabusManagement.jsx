@@ -98,6 +98,44 @@ export default function SyllabusManagement({
     });
   }, [classes, classSortDir]);
 
+  // ---- Pattern B (class, then section) --------------------------------
+  // sortedClasses is already in the chosen class order with sections A→Z, so
+  // grouping by name (Map keeps insertion order) follows that order. filterClass
+  // still holds a single class_id, so the parent's remembered selection and the
+  // syllabus list query are unchanged.
+  const classGroups = useMemo(() => {
+    const map = new Map();
+    sortedClasses.forEach(c => {
+      if (!map.has(c.className)) map.set(c.className, []);
+      map.get(c.className).push(c);
+    });
+    return Array.from(map.entries()).map(([className, rows]) => ({
+      className, rows, hasSections: rows.some(r => r.section)
+    }));
+  }, [sortedClasses]);
+  const filterGroup = useMemo(
+    () => (activeClass ? classGroups.find(g => g.className === activeClass.className) || null : null),
+    [classGroups, activeClass]
+  );
+  const pickFilterClassName = (name) => {
+    const g = classGroups.find(x => x.className === name);
+    if (g) onClassChange(String(g.rows[0].id));
+  };
+  // Modal (Create / Edit) class picker.
+  const formClassRow = useMemo(
+    () => (classes || []).find(c => String(c.id) === String(form.class_id)) || null,
+    [classes, form.class_id]
+  );
+  const formGroup = useMemo(
+    () => (formClassRow ? classGroups.find(g => g.className === formClassRow.className) || null : null),
+    [classGroups, formClassRow]
+  );
+  const pickModalClassName = (name) => {
+    const g = classGroups.find(x => x.className === name);
+    setForm(f => ({ ...f, class_id: g ? String(g.rows[0].id) : '', subject_id: '' }));
+  };
+  const pickModalSectionId = (id) => setForm(f => ({ ...f, class_id: String(id), subject_id: '' }));
+
   // ---- load types ----
   const loadTypes = useCallback(async () => {
     if (!user?.institutionId) return;
@@ -412,14 +450,27 @@ export default function SyllabusManagement({
             <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 w-full md:w-auto">
               <div className="flex items-center gap-2 w-full sm:w-auto">
                 <span className="text-[11px] font-semibold text-zinc-500 uppercase tracking-wider shrink-0">Filter:</span>
-                <div className="relative w-full sm:w-48">
-                  <select value={filterClass} onChange={e => onClassChange(e.target.value)}
-                    disabled={sortedClasses.length === 0}
-                    className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
-                    {sortedClasses.length === 0 && <option value="">No classes</option>}
-                    {sortedClasses.map(c => (<option key={c.id} value={String(c.id)}>{classLabel(c)}</option>))}
-                  </select>
-                  <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+                  {/* Class */}
+                  <div className="relative w-full sm:w-44">
+                    <select value={activeClass ? activeClass.className : ''} onChange={e => pickFilterClassName(e.target.value)}
+                      disabled={classGroups.length === 0}
+                      className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+                      {classGroups.length === 0 && <option value="">No classes</option>}
+                      {classGroups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
+                    </select>
+                    <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+                  {/* Section - only when the chosen class has sections */}
+                  {filterGroup?.hasSections && (
+                    <div className="relative w-full sm:w-36">
+                      <select value={String(filterClass)} onChange={e => onClassChange(e.target.value)}
+                        className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+                        {filterGroup.rows.map(r => <option key={r.id} value={String(r.id)}>Section {r.section}</option>)}
+                      </select>
+                      <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -576,9 +627,32 @@ export default function SyllabusManagement({
                   </div>
                 )}
 
-                <Field label="Class" type="select" required value={form.class_id}
-                  onChange={v => setForm({ ...form, class_id: v, subject_id: '' })}
-                  options={[{ value: '', label: 'Select class' }, ...sortedClasses.map(c => ({ value: String(c.id), label: classLabel(c) }))]} />
+                {/* Class - Pattern B: class, then section (only when the class
+                    has sections). Still resolves to a single class_id. */}
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider flex items-center gap-1">
+                    Class <span className="text-red-500">*</span>
+                  </label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="relative flex-1 min-w-0">
+                      <select value={formClassRow ? formClassRow.className : ''} onChange={e => pickModalClassName(e.target.value)} required
+                        className="h-9 w-full bg-white border border-zinc-200 rounded-md px-3 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-colors shadow-sm cursor-pointer appearance-none pr-8">
+                        <option value="">Select class</option>
+                        {classGroups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
+                      </select>
+                      <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    </div>
+                    {formGroup?.hasSections && (
+                      <div className="relative flex-1 min-w-0">
+                        <select value={String(form.class_id || '')} onChange={e => pickModalSectionId(e.target.value)}
+                          className="h-9 w-full bg-white border border-zinc-200 rounded-md px-3 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-colors shadow-sm cursor-pointer appearance-none pr-8">
+                          {formGroup.rows.map(r => <option key={r.id} value={String(r.id)}>Section {r.section}</option>)}
+                        </select>
+                        <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      </div>
+                    )}
+                  </div>
+                </div>
 
                 <Field label="Subject" type="select" required value={form.subject_id}
                   onChange={v => setForm({ ...form, subject_id: v })}
