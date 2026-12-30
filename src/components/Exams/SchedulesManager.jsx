@@ -13,6 +13,26 @@ import {
 //  (e.g. "k6 Test", "2026-2027", "FA-1") the creator types themselves.
 // =====================================================================
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat classes list by class name.
+function groupClassRows(classes = []) {
+  const map = new Map();
+  (classes || []).forEach(c => {
+    if (!map.has(c.className)) map.set(c.className, []);
+    map.get(c.className).push(c);
+  });
+  const groups = Array.from(map.entries()).map(([className, rows]) => ({
+    className,
+    rows: [...rows].sort((x, y) => _natCmp(x.section || '', y.section || '')),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
+
 // Render a UTC datetime (Railway stores UTC) as IST for display.
 const fmtIST = (val) => {
   if (!val) return '';
@@ -148,7 +168,9 @@ export default function SchedulesManager({ canManage }) {
 
   // ------------ filters -------------------
   const [activeTab, setActiveTab] = useState('Internal');
-  const [filterClass, setFilterClass] = useState('all');
+  // Pattern B: filterClass holds a class NAME, filterSection a class_id.
+  const [filterClass, setFilterClass] = useState('all');   // class name ('all' = all classes)
+  const [filterSection, setFilterSection] = useState('all'); // class_id  ('all' = all sections)
   const [query, setQuery] = useState('');
 
   // ------------ modal state ---------------
@@ -179,18 +201,46 @@ export default function SchedulesManager({ canManage }) {
 
   useEffect(() => { load(); }, [load]);
 
+  // ---- Pattern B (class, then section) for the list filter ----------
+  const classGroups = useMemo(() => groupClassRows(classes), [classes]);
+  const activeFilterGroup = useMemo(
+    () => classGroups.find(g => g.className === filterClass) || null,
+    [classGroups, filterClass]
+  );
+  const pickFilterClass = (name) => { setFilterClass(name); setFilterSection('all'); };
+
   const filtered = useMemo(() => {
     const q = query.toLowerCase().trim();
     return schedules.filter(s => {
       if (s.exam_type !== activeTab) return false;
-      if (filterClass !== 'all' && String(s.class_id) !== String(filterClass)) return false;
+      if (filterClass !== 'all') {
+        const g = classGroups.find(x => x.className === filterClass);
+        const ids = g ? g.rows.map(r => String(r.id)) : [];
+        if (filterSection !== 'all') {
+          if (String(s.class_id) !== String(filterSection)) return false;
+        } else if (!ids.includes(String(s.class_id))) return false;
+      }
       if (q) {
         const hay = `${s.title || ''} ${s.subtitle || ''} ${s.className || ''} ${s.section || ''} ${s.created_by_name || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [schedules, activeTab, filterClass, query]);
+  }, [schedules, activeTab, filterClass, filterSection, query, classGroups]);
+
+  // ---- Pattern B for the create/edit modal's Class field ------------
+  const formClassMeta = useMemo(() => {
+    const c = (classes || []).find(x => String(x.id) === String(form.class_id));
+    return c ? { className: c.className, section: c.section || '' } : { className: '', section: '' };
+  }, [classes, form.class_id]);
+  const formClassGroup = useMemo(
+    () => classGroups.find(g => g.className === formClassMeta.className) || null,
+    [classGroups, formClassMeta]
+  );
+  const pickFormClassName = (name) => {
+    const g = classGroups.find(x => x.className === name);
+    setForm(f => ({ ...f, class_id: g ? String(g.rows[0].id) : '' }));
+  };
 
   const openAdd = () => {
     setEditing(null);
@@ -365,17 +415,24 @@ export default function SchedulesManager({ canManage }) {
               className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-9 pr-4 text-sm outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors placeholder:text-zinc-400" />
           </div>
           <div className="relative w-full sm:w-48">
-            <select value={filterClass} onChange={e => setFilterClass(e.target.value)}
+            <select value={filterClass} onChange={e => pickFilterClass(e.target.value)}
               className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none transition-colors">
               <option value="all">All classes</option>
-              {classes.map(c => (
-                <option key={c.id} value={c.id}>
-                  {c.className}{c.section ? ` - ${c.section}` : ''}
-                </option>
-              ))}
+              {classGroups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
             </select>
             <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
+          {/* Section — only when the chosen class has sections */}
+          {activeFilterGroup?.hasSections && (
+            <div className="relative w-full sm:w-40">
+              <select value={filterSection} onChange={e => setFilterSection(e.target.value)}
+                className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none transition-colors">
+                <option value="all">All sections</option>
+                {activeFilterGroup.rows.map(r => <option key={r.id} value={String(r.id)}>Section {r.section}</option>)}
+              </select>
+              <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+          )}
 
           {canManage && (
             <button onClick={openAdd}
@@ -486,19 +543,28 @@ export default function SchedulesManager({ canManage }) {
                 </FormField>
                 <FormField label="Class" required>
                   <div className="relative">
-                    <select value={form.class_id}
-                      onChange={e => setForm({ ...form, class_id: e.target.value })}
+                    <select value={formClassMeta.className}
+                      onChange={e => pickFormClassName(e.target.value)}
                       className={`${inputCls} appearance-none pr-8 cursor-pointer`}>
                       <option value="">Select class...</option>
-                      {classes.map(c => (
-                        <option key={c.id} value={c.id}>
-                          {c.className}{c.section ? ` - ${c.section}` : ''}
-                        </option>
-                      ))}
+                      {classGroups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
                     </select>
                     <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   </div>
                 </FormField>
+                {/* Section — only when the chosen class has sections */}
+                {formClassGroup?.hasSections && (
+                  <FormField label="Section" required>
+                    <div className="relative">
+                      <select value={String(form.class_id)}
+                        onChange={e => setForm({ ...form, class_id: e.target.value })}
+                        className={`${inputCls} appearance-none pr-8 cursor-pointer`}>
+                        {formClassGroup.rows.map(r => <option key={r.id} value={r.id}>Section {r.section}</option>)}
+                      </select>
+                      <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    </div>
+                  </FormField>
+                )}
               </div>
 
               <div className="border-t border-zinc-100 pt-6">

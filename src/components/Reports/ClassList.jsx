@@ -1,7 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { API_BASE_URL } from '../../apiConfig';
-import { Loader2, ChevronRight, Star, BookOpen, Search, GraduationCap } from 'lucide-react';
+import { Loader2, ChevronRight, ChevronDown, Star, BookOpen, Search, GraduationCap } from 'lucide-react';
 import MarksEntry from './MarksEntry';
 import ReportCards from './ReportCards';
 
@@ -24,12 +24,30 @@ const fmtNum = (v) => {
   return Number.isInteger(n) ? String(n) : String(Number(n.toFixed(2)));
 };
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Split a "Class 11 - A" label into { className, section } as a fallback when
+// the class metadata isn't available (the summary carries only class_group).
+const splitGroup = (label) => {
+  const str = String(label || '');
+  const i = str.lastIndexOf(' - ');
+  if (i === -1) return { className: str, section: '' };
+  return { className: str.slice(0, i), section: str.slice(i + 3) };
+};
+
 export default function ClassList({ mode, canManage, academicYearId = null }) {
   const { user } = useAuth();
   const [summaries, setSummaries] = useState([]);
+  const [metaById, setMetaById] = useState({});   // class_id -> { className, section }
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [picked, setPicked] = useState(null);   // {class_id, class_group}
+
+  // Pattern B filter: classFilter holds a class NAME, sectionFilter a class_id.
+  const [classFilter, setClassFilter] = useState('');     // class name ('' = all classes)
+  const [sectionFilter, setSectionFilter] = useState(''); // class_id   ('' = all sections)
 
   // Scope the class summaries to the selected year (cards tab). Null → the
   // backend falls back to the active year, so Marks Entry is unchanged.
@@ -38,14 +56,53 @@ export default function ClassList({ mode, canManage, academicYearId = null }) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${API_BASE_URL}/admin/reports/class-summaries/${user.institutionId}${yq}`);
-      const data = await res.json();
+      const [sRes, dRes] = await Promise.all([
+        fetch(`${API_BASE_URL}/admin/reports/class-summaries/${user.institutionId}${yq}`),
+        fetch(`${API_BASE_URL}/admin/data/${user.institutionId}`)
+      ]);
+      const data = await sRes.json();
       setSummaries(Array.isArray(data) ? data : []);
+      // Authoritative class name/section per class_id (falls back to parsing).
+      try {
+        const d = await dRes.json();
+        const map = {};
+        (d.classes || []).forEach(c => { map[String(c.id)] = { className: c.className, section: c.section || '' }; });
+        setMetaById(map);
+      } catch (_) { /* keep parse fallback */ }
     } catch (e) { console.error(e); }
     setLoading(false);
   }, [user, yq]);
 
   useEffect(() => { load(); }, [load]);
+
+  // The class name/section for a summary row (metadata first, else parsed).
+  const rowMeta = useCallback((s) => {
+    return metaById[String(s.class_id)] || splitGroup(s.class_group);
+  }, [metaById]);
+
+  // Pattern B: group the summary rows by class name.
+  const classGroups = useMemo(() => {
+    const byName = new Map();
+    summaries.forEach(s => {
+      const { className, section } = rowMeta(s);
+      if (!byName.has(className)) byName.set(className, new Map());
+      const rows = byName.get(className);
+      const key = String(s.class_id);
+      if (!rows.has(key)) rows.set(key, { id: key, section: section || '' });
+    });
+    const groups = [...byName.entries()].map(([className, rows]) => {
+      const list = [...rows.values()].sort((a, b) => _natCmp(a.section, b.section));
+      return { className, rows: list, hasSections: list.some(r => r.section) };
+    });
+    groups.sort((a, b) => _natCmp(a.className, b.className));
+    return groups;
+  }, [summaries, rowMeta]);
+
+  const activeFilterGroup = useMemo(
+    () => classGroups.find(g => g.className === classFilter) || null,
+    [classGroups, classFilter]
+  );
+  const pickClassFilter = (name) => { setClassFilter(name); setSectionFilter(''); };
 
   // Drill-down
   if (picked && mode === 'marks') {
@@ -55,21 +112,51 @@ export default function ClassList({ mode, canManage, academicYearId = null }) {
     return <ReportCards classInfo={picked} academicYearId={academicYearId} onBack={() => setPicked(null)} />;
   }
 
-  const filtered = summaries.filter(s =>
-    s.class_group.toLowerCase().includes(query.toLowerCase())
-  );
+  const filtered = summaries.filter(s => {
+    if (classFilter) {
+      const g = classGroups.find(x => x.className === classFilter);
+      const ids = g ? g.rows.map(r => String(r.id)) : [];
+      if (sectionFilter) { if (String(s.class_id) !== String(sectionFilter)) return false; }
+      else if (!ids.includes(String(s.class_id))) return false;
+    }
+    return s.class_group.toLowerCase().includes(query.toLowerCase());
+  });
 
   return (
     <div className="space-y-4 sm:space-y-6 animate-in fade-in duration-300">
 
       {/* Control Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <p className="text-sm text-zinc-500 font-medium">
-          {mode === 'marks'
-            ? 'Pick a class to enter or edit marks.'
-            : 'Pick a class to view and print report cards.'}
-        </p>
-        <div className="relative w-full sm:w-72 shrink-0">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+          <p className="text-sm text-zinc-500 font-medium shrink-0">
+            {mode === 'marks'
+              ? 'Pick a class to enter or edit marks.'
+              : 'Pick a class to view and print report cards.'}
+          </p>
+          {/* Pattern B filter: Class, then Section */}
+          <div className="flex gap-2 w-full sm:w-auto">
+            <div className="relative flex-1 sm:w-44">
+              <select value={classFilter} onChange={e => pickClassFilter(e.target.value)}
+                className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+                <option value="">All classes</option>
+                {classGroups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
+              </select>
+              <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+            {/* Section — only when the chosen class has sections */}
+            {activeFilterGroup?.hasSections && (
+              <div className="relative flex-1 sm:w-40">
+                <select value={sectionFilter} onChange={e => setSectionFilter(e.target.value)}
+                  className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+                  <option value="">All sections</option>
+                  {activeFilterGroup.rows.map(r => <option key={r.id} value={String(r.id)}>Section {r.section}</option>)}
+                </select>
+                <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+            )}
+          </div>
+        </div>
+        <div className="relative w-full lg:w-72 shrink-0">
           <Search className="size-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             value={query}

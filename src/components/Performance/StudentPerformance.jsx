@@ -11,6 +11,36 @@ import {
 } from './PerfUtils';
 import { PerfBar, BarRow, ChartModal } from './PerfBar';
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Split a "Class 11 - A" label into { className, section }.
+const splitGroup = (label) => {
+  const str = String(label || '');
+  const i = str.lastIndexOf(' - ');
+  if (i === -1) return { className: str, section: '' };
+  return { className: str.slice(0, i), section: str.slice(i + 3) };
+};
+
+// Pattern B: group the class list ([{ id, class_group }]) by class name.
+function buildClassGroups(classes = []) {
+  const byName = new Map();
+  (classes || []).forEach(c => {
+    const { className, section } = splitGroup(c.class_group);
+    if (!byName.has(className)) byName.set(className, new Map());
+    const rows = byName.get(className);
+    const key = String(c.id);
+    if (!rows.has(key)) rows.set(key, { id: key, section: section || '' });
+  });
+  const groups = [...byName.entries()].map(([className, rows]) => {
+    const list = [...rows.values()].sort((a, b) => natCmp(a.section, b.section));
+    return { className, rows: list, hasSections: list.some(r => r.section) };
+  });
+  groups.sort((a, b) => natCmp(a.className, b.className));
+  return groups;
+}
+
 // =====================================================================
 //  StudentPerformance - ranked class list + graphical Analysis.
 //   - Class / Exam / Subject filters + roll/high/low sort./
@@ -123,6 +153,7 @@ export default function StudentPerformance({ academicYearId = null }) {
   }, [dataset, subjectId]);
 
   const classLabel = classes.find(c => String(c.id) === String(classId))?.class_group || '';
+  const classGroups = useMemo(() => buildClassGroups(classes), [classes]);
 
   // ---------------------------------------------------------------
   if (loadingClasses) {
@@ -147,8 +178,7 @@ export default function StudentPerformance({ academicYearId = null }) {
 
       {/* Filter bar */}
       <div className="flex flex-wrap items-end gap-3 sm:gap-4">
-        <Selector label="Class" value={classId} onChange={setClassId}
-          options={classes.map(c => ({ value: String(c.id), label: c.class_group }))} />
+        <ClassSectionSelect groups={classGroups} value={classId} onChange={setClassId} />
         <Selector label="Exam" value={examTypeId} onChange={setExamTypeId}
           options={[
             { value: 'overall', label: 'Overall' },
@@ -366,6 +396,7 @@ export default function StudentPerformance({ academicYearId = null }) {
 // =====================================================================
 function StudentAnalysisModal({ classes, initialClassId, initialExam, initialSubject, academicYearId = null, onClose }) {
   const [classId, setClassId]   = useState(String(initialClassId || (classes[0]?.id ?? '')));
+  const classGroups = useMemo(() => buildClassGroups(classes), [classes]);
   const [criterion, setCriterion] = useState(initialExam || 'overall');
   const [subjectId, setSubjectId] = useState(initialSubject || 'all');
   const [sortOrder, setSortOrder] = useState('high');   // 'high' | 'low'
@@ -418,8 +449,7 @@ function StudentAnalysisModal({ classes, initialClassId, initialExam, initialSub
 
   const filters = (
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pb-4">
-      <Selector label="Select Class" value={classId} onChange={setClassId}
-        options={classes.map(c => ({ value: String(c.id), label: c.class_group }))} />
+      <ClassSectionSelect groups={classGroups} value={classId} onChange={setClassId} classLabel="Select Class" />
       <Selector label="Criterion" value={criterion} onChange={setCriterion}
         options={[
           { value: 'overall', label: 'Overall' },
@@ -574,6 +604,34 @@ function Selector({ label, value, onChange, options }) {
         <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
       </div>
     </div>
+  );
+}
+
+// Pattern B: a class-name Selector + a section Selector (shown only when the
+// chosen class has sections). `value` is a class_id; `onChange` gets the
+// resolved class_id. A class is always required here (no "all" option).
+function ClassSectionSelect({ groups, value, onChange, classLabel = 'Class' }) {
+  const meta = useMemo(() => {
+    for (const g of groups) {
+      const r = g.rows.find(x => String(x.id) === String(value));
+      if (r) return { className: g.className };
+    }
+    return { className: '' };
+  }, [groups, value]);
+  const group = groups.find(g => g.className === meta.className) || null;
+  const pickName = (nm) => {
+    const g = groups.find(x => x.className === nm);
+    if (g) onChange(String(g.rows[0].id));
+  };
+  return (
+    <>
+      <Selector label={classLabel} value={meta.className} onChange={pickName}
+        options={groups.map(g => ({ value: g.className, label: g.className }))} />
+      {group?.hasSections && (
+        <Selector label="Section" value={String(value)} onChange={onChange}
+          options={group.rows.map(r => ({ value: String(r.id), label: `Section ${r.section}` }))} />
+      )}
+    </>
   );
 }
 

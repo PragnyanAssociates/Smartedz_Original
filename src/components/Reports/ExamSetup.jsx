@@ -26,6 +26,64 @@ import {
 //  guarded delete flow below, which shows the real damage per year first.
 // =====================================================================
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat classes list by class name.
+function groupClassRows(classes = []) {
+  const map = new Map();
+  (classes || []).forEach(c => {
+    if (!map.has(c.className)) map.set(c.className, []);
+    map.get(c.className).push(c);
+  });
+  const groups = Array.from(map.entries()).map(([className, rows]) => ({
+    className,
+    rows: [...rows].sort((x, y) => _natCmp(x.section || '', y.section || '')),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
+
+// Reusable Pattern B class picker: a class-name dropdown plus a section
+// dropdown (shown only when the chosen class has sections). `value` is a
+// single class_id; `onChange` receives the resolved class_id ('' when the
+// placeholder is picked).
+function ClassPicker({ classes, value, onChange, placeholder = 'Select a class...' }) {
+  const groups = useMemo(() => groupClassRows(classes), [classes]);
+  const meta = useMemo(() => {
+    const c = (classes || []).find(x => String(x.id) === String(value));
+    return c ? { className: c.className, section: c.section || '' } : { className: '', section: '' };
+  }, [classes, value]);
+  const group = useMemo(() => groups.find(g => g.className === meta.className) || null, [groups, meta]);
+  const pickName = (name) => {
+    if (!name) { onChange(''); return; }
+    const g = groups.find(x => x.className === name);
+    onChange(g ? String(g.rows[0].id) : '');
+  };
+  const sel = 'h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors';
+  return (
+    <div className="flex gap-2 w-full">
+      <div className="relative flex-1">
+        <select value={meta.className} onChange={e => pickName(e.target.value)} className={sel}>
+          <option value="">{placeholder}</option>
+          {groups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
+        </select>
+        <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+      </div>
+      {group?.hasSections && (
+        <div className="relative flex-1">
+          <select value={String(value)} onChange={e => onChange(e.target.value)} className={sel}>
+            {group.rows.map(r => <option key={r.id} value={r.id}>Section {r.section}</option>)}
+          </select>
+          <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export default function ExamSetup() {
   const [section, setSection] = useState('types');
 
@@ -279,17 +337,9 @@ function ExamTypesPanel() {
         </div>
         <div className="flex flex-col sm:flex-row sm:items-center gap-2 w-full sm:w-auto">
           {/* Class picker */}
-          <div className="relative w-full sm:w-56 shrink-0">
-            <select value={pickedClass} onChange={e => { setPickedClass(e.target.value); setDirty(false); }}
-              className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
-              <option value="">Select a class...</option>
-              {classes.map(c => (
-                <option key={c.id} value={c.id}>
-                  {c.className}{c.section ? ` - ${c.section}` : ''}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <div className="w-full sm:w-80 shrink-0">
+            <ClassPicker classes={classes} value={pickedClass}
+              onChange={(v) => { setPickedClass(v); setDirty(false); }} />
           </div>
           {dirty && (
             <button onClick={saveOrder} disabled={savingOrder}
@@ -1007,17 +1057,8 @@ function MaxMarksPanel() {
         </div>
 
         {/* Class picker */}
-        <div className="relative w-full sm:w-64 shrink-0">
-          <select value={pickedClass} onChange={e => setPickedClass(e.target.value)}
-            className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
-            <option value="">Select a class...</option>
-            {classes.map(c => (
-              <option key={c.id} value={c.id}>
-                {c.className}{c.section ? ` - ${c.section}` : ''}
-              </option>
-            ))}
-          </select>
-          <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <div className="w-full sm:w-80 shrink-0">
+          <ClassPicker classes={classes} value={pickedClass} onChange={setPickedClass} />
         </div>
       </div>
 
@@ -1225,17 +1266,8 @@ function TeacherAssignPanel() {
         </p>
       </div>
 
-      <div className="relative w-full sm:w-72">
-        <select value={pickedClass} onChange={e => setPickedClass(e.target.value)}
-          className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
-          <option value="">Select a class...</option>
-          {classes.map(c => (
-            <option key={c.id} value={c.id}>
-              {c.className}{c.section ? ` - ${c.section}` : ''}
-            </option>
-          ))}
-        </select>
-        <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+      <div className="w-full sm:w-80">
+        <ClassPicker classes={classes} value={pickedClass} onChange={setPickedClass} />
       </div>
 
       {!pickedClass ? (
@@ -1398,17 +1430,8 @@ function SubjectOrderPanel() {
         </div>
 
         {/* Class picker */}
-        <div className="relative w-full sm:w-64 shrink-0">
-          <select value={pickedClass} onChange={e => setPickedClass(e.target.value)}
-            className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
-            <option value="">Select a class...</option>
-            {classes.map(c => (
-              <option key={c.id} value={c.id}>
-                {c.className}{c.section ? ` - ${c.section}` : ''}
-              </option>
-            ))}
-          </select>
-          <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <div className="w-full sm:w-80 shrink-0">
+          <ClassPicker classes={classes} value={pickedClass} onChange={setPickedClass} />
         </div>
       </div>
 
@@ -1618,14 +1641,8 @@ function GradingPanel() {
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <div>
           <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Class</label>
-          <div className="relative mt-1.5">
-            <select value={pickedClass} onChange={e => setPickedClass(e.target.value)}
-              className={`${inputCls} pr-8 appearance-none cursor-pointer`}>
-              {classes.map(c => (
-                <option key={c.id} value={c.id}>{c.className}{c.section ? ` - ${c.section}` : ''}</option>
-              ))}
-            </select>
-            <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <div className="mt-1.5">
+            <ClassPicker classes={classes} value={pickedClass} onChange={setPickedClass} placeholder="Select a class..." />
           </div>
         </div>
         <div>

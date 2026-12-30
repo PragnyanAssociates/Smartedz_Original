@@ -23,6 +23,14 @@ import { PerfBar, BarRow, ChartModal } from './PerfBar';
 const natCmp = (a, b) =>
   String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
 
+// Split a "Class 11 - A" label into { className, section }.
+const splitGroup = (label) => {
+  const str = String(label || '');
+  const i = str.lastIndexOf(' - ');
+  if (i === -1) return { className: str, section: '' };
+  return { className: str.slice(0, i), section: str.slice(i + 3) };
+};
+
 // Compute a teacher's obtained/possible (+ per class/subject breakdown)
 // under the given class/subject/exam filters.
 //
@@ -112,12 +120,24 @@ export default function TeacherPerformance({ academicYearId = null }) {
 
   // Filter option lists derived from the data. Classes use natural order +
   // the school's chosen direction; subjects stay A -> Z.
-  const classOptions = useMemo(() => {
-    const m = new Map();
-    data.teachers.forEach(t => (t.detail || []).forEach(d => m.set(String(d.class_id), d.class_group)));
+  // Pattern B: group the class rows by class name (each name keeps its
+  // distinct class_id + section rows). classId still holds a single class_id.
+  const classGroups = useMemo(() => {
+    const byName = new Map();
+    data.teachers.forEach(t => (t.detail || []).forEach(d => {
+      const { className, section } = splitGroup(d.class_group);
+      if (!byName.has(className)) byName.set(className, new Map());
+      const rows = byName.get(className);
+      const key = String(d.class_id);
+      if (!rows.has(key)) rows.set(key, { id: key, section: section || '' });
+    }));
     const dir = classSortDir === 'desc' ? -1 : 1;
-    return [...m.entries()].map(([value, label]) => ({ value, label }))
-      .sort((a, b) => natCmp(a.label, b.label) * dir);
+    const groups = [...byName.entries()].map(([className, rows]) => {
+      const list = [...rows.values()].sort((a, b) => natCmp(a.section, b.section));
+      return { className, rows: list, hasSections: list.some(r => r.section) };
+    });
+    groups.sort((a, b) => natCmp(a.className, b.className) * dir);
+    return groups;
   }, [data, classSortDir]);
 
   const subjectOptions = useMemo(() => {
@@ -214,8 +234,7 @@ export default function TeacherPerformance({ academicYearId = null }) {
 
       {/* Filter bar */}
       <div className="flex flex-wrap items-end gap-3 sm:gap-4">
-        <Selector label="Class" value={classId} onChange={setClassId}
-          options={[{ value: 'all', label: 'All Classes' }, ...classOptions]} />
+        <ClassSectionSelect groups={classGroups} value={classId} onChange={setClassId} />
         <Selector label="Subject" value={subjectId} onChange={setSubjectId}
           options={[{ value: 'all', label: 'All Subjects' }, ...subjectOptions]} />
         <Selector label="Exam Type" value={examName} onChange={setExamName}
@@ -387,7 +406,7 @@ export default function TeacherPerformance({ academicYearId = null }) {
           teachers={data.teachers}
           examOptions={examOptions}
           examNameById={examNameById}
-          classOptions={classOptions}
+          classGroups={classGroups}
           initialExam={examName}
           initialClass={classId}
           onClose={() => setShowAnalysis(false)} />
@@ -473,7 +492,7 @@ function TeacherTableModal({ rows, examLabel, onClose }) {
 //  Analysis modal image 9: EXAM WISE + CLASS FILTER + sort, one bar
 //  per teacher for the chosen exam.
 // =====================================================================
-function TeacherAnalysisModal({ teachers, examOptions = [], examNameById = null, classOptions, initialExam, initialClass, onClose }) {
+function TeacherAnalysisModal({ teachers, examOptions = [], examNameById = null, classGroups = [], initialExam, initialClass, onClose }) {
   const [examName, setExamName]     = useState(initialExam || 'all');
   const [classId, setClassId]       = useState(initialClass || 'all');
   const [sortOrder, setSortOrder]   = useState('high');
@@ -497,8 +516,7 @@ function TeacherAnalysisModal({ teachers, examOptions = [], examNameById = null,
           { value: 'all', label: 'All Exams' },
           ...examOptions
         ]} />
-      <Selector label="Class Filter" value={classId} onChange={setClassId}
-        options={[{ value: 'all', label: 'All Classes' }, ...classOptions]} />
+      <ClassSectionSelect groups={classGroups} value={classId} onChange={setClassId} classLabel="Class Filter" />
       <Selector label="Sort Order" value={sortOrder} onChange={setSortOrder}
         options={[{ value: 'high', label: 'High to Low' }, { value: 'low', label: 'Low to High' }]} />
     </div>
@@ -560,6 +578,36 @@ function Selector({ label, value, onChange, options }) {
         <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
       </div>
     </div>
+  );
+}
+
+// Pattern B: a class-name Selector + a section Selector (shown only when the
+// chosen class has sections). `value` is a class_id or 'all'; `onChange`
+// receives the resolved class_id ('all' when the class picker is cleared).
+function ClassSectionSelect({ groups, value, onChange, classLabel = 'Class', allLabel = 'All Classes' }) {
+  const meta = useMemo(() => {
+    for (const g of groups) {
+      const r = g.rows.find(x => String(x.id) === String(value));
+      if (r) return { className: g.className };
+    }
+    return { className: '' };
+  }, [groups, value]);
+  const name = value === 'all' ? 'all' : meta.className;
+  const group = groups.find(g => g.className === name) || null;
+  const pickName = (nm) => {
+    if (nm === 'all') { onChange('all'); return; }
+    const g = groups.find(x => x.className === nm);
+    onChange(g ? String(g.rows[0].id) : 'all');
+  };
+  return (
+    <>
+      <Selector label={classLabel} value={name} onChange={pickName}
+        options={[{ value: 'all', label: allLabel }, ...groups.map(g => ({ value: g.className, label: g.className }))]} />
+      {group?.hasSections && (
+        <Selector label="Section" value={String(value)} onChange={onChange}
+          options={group.rows.map(r => ({ value: String(r.id), label: `Section ${r.section}` }))} />
+      )}
+    </>
   );
 }
 

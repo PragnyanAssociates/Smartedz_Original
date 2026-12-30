@@ -25,12 +25,32 @@ const fmtIST = (val) => {
   });
 };
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat classes list by class name.
+function groupClassRows(classes = []) {
+  const map = new Map();
+  (classes || []).forEach(c => {
+    if (!map.has(c.className)) map.set(c.className, []);
+    map.get(c.className).push(c);
+  });
+  const groups = Array.from(map.entries()).map(([className, rows]) => ({
+    className,
+    rows: [...rows].sort((x, y) => _natCmp(x.section || '', y.section || '')),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
+
 // --- Helpers for 12h Time Logic ---
 const parseDateTimeToParts = (dtString) => {
   if (!dtString) {
     const now = new Date();
-    return { 
-      date: now.toISOString().split('T')[0], 
+    return {
+      date: now.toISOString().split('T')[0],
       time: '09:00', 
       period: 'AM' 
     };
@@ -72,7 +92,9 @@ export default function TeacherAdminPTM({ canEdit = false, canDelete = false }) 
   const [viewing, setViewing] = useState(null);
 
   // List filters (client-side, over the already-loaded meetings). '' = All.
-  const [classFilter, setClassFilter]     = useState('');
+  // Pattern B: classFilter holds a class NAME, sectionFilter a class_id.
+  const [classFilter, setClassFilter]     = useState('');  // class name ('' = all classes)
+  const [sectionFilter, setSectionFilter] = useState('');  // class_id   ('' = all sections)
   const [teacherFilter, setTeacherFilter] = useState('');
   
   const [classes, setClasses] = useState([]);
@@ -114,13 +136,26 @@ export default function TeacherAdminPTM({ canEdit = false, canDelete = false }) 
     loadFormData();
   }, [loadMeetings, loadFormData]);
 
+  // ---- Pattern B (class, then section) for the list filter ----------
+  const classGroups = useMemo(() => groupClassRows(classes), [classes]);
+  const activeFilterGroup = useMemo(
+    () => classGroups.find(g => g.className === classFilter) || null,
+    [classGroups, classFilter]
+  );
+  const pickClassFilter = (name) => { setClassFilter(name); setSectionFilter(''); };
+
   const filtered = useMemo(() => {
     let list = [...meetings];
-    if (classFilter)   list = list.filter(m => String(m.class_id) === String(classFilter));
+    if (classFilter) {
+      const g = classGroups.find(x => x.className === classFilter);
+      const ids = g ? g.rows.map(r => String(r.id)) : [];
+      if (sectionFilter) list = list.filter(m => String(m.class_id) === String(sectionFilter));
+      else               list = list.filter(m => ids.includes(String(m.class_id)));
+    }
     if (teacherFilter) list = list.filter(m => String(m.teacher_id) === String(teacherFilter));
     if (query.trim()) {
       const q = query.toLowerCase();
-      list = list.filter(m => 
+      list = list.filter(m =>
         (m.teacher_name || '').toLowerCase().includes(q) ||
         (m.className || '').toLowerCase().includes(q) ||
         (m.subject_focus || '').toLowerCase().includes(q) ||
@@ -128,11 +163,27 @@ export default function TeacherAdminPTM({ canEdit = false, canDelete = false }) 
       );
     }
     return list;
-  }, [query, meetings, classFilter, teacherFilter]);
+  }, [query, meetings, classFilter, sectionFilter, teacherFilter, classGroups]);
 
-  const hasActiveFilter = Boolean(query.trim() || classFilter || teacherFilter);
+  const hasActiveFilter = Boolean(query.trim() || classFilter || sectionFilter || teacherFilter);
 
   const classLabel = (c) => `${c.className}${c.section ? ` - ${c.section}` : ''}`;
+
+  // ---- Pattern B for the create/edit modal's Class field ------------
+  // form.class_id holds a single class_id, or '' for "All Classes".
+  const formClassMeta = useMemo(() => {
+    const c = (classes || []).find(x => String(x.id) === String(form.class_id));
+    return c ? { className: c.className, section: c.section || '' } : { className: '', section: '' };
+  }, [classes, form.class_id]);
+  const formClassGroup = useMemo(
+    () => classGroups.find(g => g.className === formClassMeta.className) || null,
+    [classGroups, formClassMeta]
+  );
+  const pickFormClassName = (name) => {
+    if (!name) { setForm(f => ({ ...f, class_id: '' })); return; }  // All Classes
+    const g = classGroups.find(x => x.className === name);
+    setForm(f => ({ ...f, class_id: g ? String(g.rows[0].id) : '' }));
+  };
 
   const openCreate = () => {
     setEditingMeeting(null);
@@ -249,16 +300,27 @@ export default function TeacherAdminPTM({ canEdit = false, canDelete = false }) 
             className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-9 pr-4 text-sm outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors placeholder:text-zinc-400" />
         </div>
 
-        {/* Class + Teacher filters */}
+        {/* Class + Section + Teacher filters */}
         <div className="grid grid-cols-2 sm:flex sm:flex-row gap-3 w-full sm:w-auto">
           <div className="relative w-full sm:w-44">
-            <select value={classFilter} onChange={e => setClassFilter(e.target.value)}
+            <select value={classFilter} onChange={e => pickClassFilter(e.target.value)}
               className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
               <option value="">All Classes</option>
-              {classes.map(c => <option key={c.id} value={String(c.id)}>{classLabel(c)}</option>)}
+              {classGroups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
             </select>
             <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
+          {/* Section — only when the chosen class has sections */}
+          {activeFilterGroup?.hasSections && (
+            <div className="relative w-full sm:w-40">
+              <select value={sectionFilter} onChange={e => setSectionFilter(e.target.value)}
+                className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+                <option value="">All Sections</option>
+                {activeFilterGroup.rows.map(r => <option key={r.id} value={String(r.id)}>Section {r.section}</option>)}
+              </select>
+              <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </div>
+          )}
           <div className="relative w-full sm:w-44">
             <select value={teacherFilter} onChange={e => setTeacherFilter(e.target.value)}
               className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
@@ -616,12 +678,31 @@ export default function TeacherAdminPTM({ canEdit = false, canDelete = false }) 
                       ...teachers.map(t => ({ value: String(t.id), label: t.name }))
                     ]} />
                     
-                  <Field label="Class" type="select" value={form.class_id}
-                    onChange={v => setForm({ ...form, class_id: v })}
-                    options={[
-                      { value: '', label: 'All Classes' },
-                      ...classes.map(c => ({ value: String(c.id), label: classLabel(c) }))
-                    ]} />
+                  <div className="space-y-1.5">
+                    <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Class</label>
+                    <div className="relative">
+                      <select value={formClassMeta.className} onChange={e => pickFormClassName(e.target.value)}
+                        className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+                        <option value="">All Classes</option>
+                        {classGroups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
+                      </select>
+                      <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    </div>
+                  </div>
+
+                  {/* Section — only when the chosen class has sections */}
+                  {formClassGroup?.hasSections && (
+                    <div className="space-y-1.5">
+                      <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Section <span className="text-red-500">*</span></label>
+                      <div className="relative">
+                        <select value={String(form.class_id)} onChange={e => setForm({ ...form, class_id: e.target.value })}
+                          className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+                          {formClassGroup.rows.map(r => <option key={r.id} value={r.id}>Section {r.section}</option>)}
+                        </select>
+                        <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      </div>
+                    </div>
+                  )}
 
                   <Field label="Subject Focus" required placeholder="e.g. Science Performance" value={form.subject_focus}
                     onChange={v => setForm({ ...form, subject_focus: v })} />

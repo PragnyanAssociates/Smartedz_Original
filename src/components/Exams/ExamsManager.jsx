@@ -32,6 +32,10 @@ const fmtIST = (val) => {
   });
 };
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
 // Format a mark without trailing decimals: 1.00 -> 1, 1.50 -> 1.5
 const fmtNum = (v) => {
   if (v === null || v === undefined || v === '') return '';
@@ -53,7 +57,9 @@ export default function ExamsManager({ canManage }) {
   // List filters. '' = All. Both are client-side over the loaded exams —
   // /admin/exams/teacher already returns class_id + subject_id on every row,
   // so there's nothing to refetch.
-  const [classFilter, setClassFilter]     = useState('');
+  // Pattern B: classFilter holds a class NAME, sectionFilter a class_id.
+  const [classFilter, setClassFilter]     = useState('');  // class name ('' = all)
+  const [sectionFilter, setSectionFilter] = useState('');  // class_id   ('' = all sections)
   const [subjectFilter, setSubjectFilter] = useState('');
   const [teacherFilter, setTeacherFilter] = useState('');
   const [search, setSearch]               = useState('');
@@ -75,38 +81,56 @@ export default function ExamsManager({ canManage }) {
   // Options come from the exams themselves rather than /admin/data, so the
   // dropdowns only ever offer combinations that actually exist — no picking a
   // class or subject and landing on an empty table.
-  const classOptions = useMemo(() => {
-    const map = new Map();
+  // Pattern B: group the exams' class rows by class NAME; each name carries the
+  // distinct (class_id, section) rows that exist under it.
+  const classGroups = useMemo(() => {
+    const byName = new Map();
     exams.forEach(e => {
       if (e.class_id == null) return;
+      const name = e.className || `Class ${e.class_id}`;
+      if (!byName.has(name)) byName.set(name, new Map());
+      const rowMap = byName.get(name);
       const key = String(e.class_id);
-      if (!map.has(key)) map.set(key, e.className || `Class ${e.class_id}`);
+      if (!rowMap.has(key)) rowMap.set(key, { id: key, section: e.section || '' });
     });
-    return [...map.entries()]
-      .map(([id, label]) => ({ id, label }))
-      .sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true }));
+    const groups = [...byName.entries()].map(([className, rowMap]) => {
+      const rows = [...rowMap.values()].sort((a, b) => _natCmp(a.section, b.section));
+      return { className, rows, hasSections: rows.some(r => r.section) };
+    });
+    groups.sort((a, b) => _natCmp(a.className, b.className));
+    return groups;
   }, [exams]);
 
-  // Subjects narrow to the selected class.
+  const activeFilterGroup = useMemo(
+    () => classGroups.find(g => g.className === classFilter) || null,
+    [classGroups, classFilter]
+  );
+  // The class_ids the current class/section filter resolves to.
+  const effIds = useMemo(() => {
+    if (!classFilter || !activeFilterGroup) return [];
+    return sectionFilter ? [String(sectionFilter)] : activeFilterGroup.rows.map(r => String(r.id));
+  }, [classFilter, sectionFilter, activeFilterGroup]);
+
+  // Subjects narrow to the selected class (across its sections, or one section).
   const subjectOptions = useMemo(() => {
     const map = new Map();
     exams.forEach(e => {
       if (e.subject_id == null) return;
-      if (classFilter && String(e.class_id) !== String(classFilter)) return;
+      if (classFilter && !effIds.includes(String(e.class_id))) return;
       const key = String(e.subject_id);
       if (!map.has(key)) map.set(key, e.subject_name || `Subject ${e.subject_id}`);
     });
     return [...map.entries()]
       .map(([id, label]) => ({ id, label }))
       .sort((a, b) => a.label.localeCompare(b.label));
-  }, [exams, classFilter]);
+  }, [exams, classFilter, effIds]);
 
   // Teachers that actually have exams, narrowed by the active class/subject filter.
   const teacherOptions = useMemo(() => {
     const map = new Map();
     exams.forEach(e => {
       if (e.teacher_id == null) return;
-      if (classFilter && String(e.class_id) !== String(classFilter)) return;
+      if (classFilter && !effIds.includes(String(e.class_id))) return;
       if (subjectFilter && String(e.subject_id) !== String(subjectFilter)) return;
       const key = String(e.teacher_id);
       if (!map.has(key)) map.set(key, e.teacher_name || `Teacher ${e.teacher_id}`);
@@ -114,27 +138,32 @@ export default function ExamsManager({ canManage }) {
     return [...map.entries()]
       .map(([id, label]) => ({ id, label }))
       .sort((a, b) => a.label.localeCompare(b.label));
-  }, [exams, classFilter, subjectFilter]);
+  }, [exams, classFilter, effIds, subjectFilter]);
 
-  // Changing the class clears the subject/teacher only when they have no exam
-  // in the newly-chosen class.
-  const onClassFilterChange = (v) => {
-    setClassFilter(v);
-    if (v && subjectFilter) {
-      const stillValid = exams.some(e =>
-        String(e.class_id) === String(v) && String(e.subject_id) === String(subjectFilter));
-      if (!stillValid) setSubjectFilter('');
+  // Changing the class picks a name + resets the section, then drops the
+  // subject/teacher if they have no exam in the newly-chosen class.
+  const onClassFilterChange = (name) => {
+    setClassFilter(name);
+    setSectionFilter('');
+    if (name) {
+      const g = classGroups.find(x => x.className === name);
+      const ids = g ? g.rows.map(r => String(r.id)) : [];
+      if (subjectFilter && !exams.some(e => ids.includes(String(e.class_id)) && String(e.subject_id) === String(subjectFilter))) setSubjectFilter('');
+      if (teacherFilter && !exams.some(e => ids.includes(String(e.class_id)) && String(e.teacher_id) === String(teacherFilter))) setTeacherFilter('');
     }
-    if (v && teacherFilter) {
-      const stillValidT = exams.some(e =>
-        String(e.class_id) === String(v) && String(e.teacher_id) === String(teacherFilter));
-      if (!stillValidT) setTeacherFilter('');
+  };
+  // Narrowing to one section may drop the chosen subject/teacher too.
+  const onSectionFilterChange = (id) => {
+    setSectionFilter(id);
+    if (id) {
+      if (subjectFilter && !exams.some(e => String(e.class_id) === String(id) && String(e.subject_id) === String(subjectFilter))) setSubjectFilter('');
+      if (teacherFilter && !exams.some(e => String(e.class_id) === String(id) && String(e.teacher_id) === String(teacherFilter))) setTeacherFilter('');
     }
   };
 
   const filtered = useMemo(() => {
     let list = exams;
-    if (classFilter)   list = list.filter(e => String(e.class_id) === String(classFilter));
+    if (classFilter)   list = list.filter(e => effIds.includes(String(e.class_id)));
     if (subjectFilter) list = list.filter(e => String(e.subject_id) === String(subjectFilter));
     if (teacherFilter) list = list.filter(e => String(e.teacher_id) === String(teacherFilter));
     const q = search.trim().toLowerCase();
@@ -147,9 +176,9 @@ export default function ExamsManager({ canManage }) {
       (e.created_by_name || '').toLowerCase().includes(q)
     );
     return list;
-  }, [exams, classFilter, subjectFilter, teacherFilter, search]);
+  }, [exams, classFilter, effIds, subjectFilter, teacherFilter, search]);
 
-  const hasActiveFilter = Boolean(classFilter || subjectFilter || teacherFilter || search.trim());
+  const hasActiveFilter = Boolean(classFilter || sectionFilter || subjectFilter || teacherFilter || search.trim());
 
   // -----------------------------------------------------------------
   const handleDelete = async (exam) => {
@@ -205,10 +234,21 @@ export default function ExamsManager({ canManage }) {
                 <select value={classFilter} onChange={e => onClassFilterChange(e.target.value)}
                   className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
                   <option value="">All classes</option>
-                  {classOptions.map(c => <option key={c.id} value={c.id}>{c.label}</option>)}
+                  {classGroups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
                 </select>
                 <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
+              {/* Section — only when the chosen class has sections */}
+              {activeFilterGroup?.hasSections && (
+                <div className="relative w-full sm:w-40">
+                  <select value={sectionFilter} onChange={e => onSectionFilterChange(e.target.value)}
+                    className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
+                    <option value="">All sections</option>
+                    {activeFilterGroup.rows.map(r => <option key={r.id} value={r.id}>Section {r.section}</option>)}
+                  </select>
+                  <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              )}
               <div className="relative w-full sm:w-44">
                 <select value={subjectFilter} onChange={e => setSubjectFilter(e.target.value)}
                   className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors disabled:bg-zinc-50 disabled:text-zinc-400"
@@ -228,7 +268,7 @@ export default function ExamsManager({ canManage }) {
                 <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
               {hasActiveFilter && (
-                <button onClick={() => { setClassFilter(''); setSubjectFilter(''); setTeacherFilter(''); setSearch(''); }}
+                <button onClick={() => { setClassFilter(''); setSectionFilter(''); setSubjectFilter(''); setTeacherFilter(''); setSearch(''); }}
                   className="text-[11px] font-medium text-primary hover:underline self-center whitespace-nowrap col-span-2 sm:col-auto">
                   Reset
                 </button>
@@ -261,7 +301,7 @@ export default function ExamsManager({ canManage }) {
             {exams.length > 0 && hasActiveFilter ? 'No exams match these filters.' : 'No exams created yet.'}
           </p>
           {exams.length > 0 && hasActiveFilter ? (
-            <button onClick={() => { setClassFilter(''); setSubjectFilter(''); setTeacherFilter(''); setSearch(''); }}
+            <button onClick={() => { setClassFilter(''); setSectionFilter(''); setSubjectFilter(''); setTeacherFilter(''); setSearch(''); }}
               className="text-xs font-semibold text-primary hover:underline mt-2">
               Clear filters
             </button>

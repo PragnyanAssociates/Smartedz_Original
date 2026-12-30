@@ -12,6 +12,29 @@ import { Users, Loader2, Check, Megaphone, ChevronDown, ChevronRight, Camera } f
 const natCmp = (a, b) =>
   String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
 
+// Split a "Class 11 - A" category label into { className, section }.
+const splitClassLabel = (label) => {
+  const str = String(label || '');
+  const i = str.lastIndexOf(' - ');
+  if (i === -1) return { className: str, section: '' };
+  return { className: str.slice(0, i), section: str.slice(i + 3) };
+};
+
+// Pattern B: group class category labels by class name (keeping the full
+// label — it's the category key used for selection and user filtering). Input
+// order is preserved, so an upstream sort still decides the display order.
+const groupClassLabels = (labels = []) => {
+  const byName = new Map();
+  (labels || []).forEach(label => {
+    const { className, section } = splitClassLabel(label);
+    if (!byName.has(className)) byName.set(className, []);
+    byName.get(className).push({ label, section });
+  });
+  return [...byName.entries()].map(([className, rows]) => ({
+    className, rows, hasSections: rows.some(r => r.section)
+  }));
+};
+
 const CreateGroupScreen = ({ onBack, onGroupCreated, isEmbedded = false }) => {
     const { user } = useAuth();
     const navigate = useNavigate();
@@ -178,69 +201,98 @@ const CreateGroupScreen = ({ onBack, onGroupCreated, isEmbedded = false }) => {
     const renderAccordionSection = (title, items, isClass = false) => {
         if (!items || items.length === 0) return null;
 
+        // One accordion item. `categoryName` stays the real category key (e.g.
+        // "CLASS 11 - A") used for selection and user filtering; `displayTitle`
+        // is what's shown (e.g. "Section A" when nested under a class name).
+        const renderCategoryItem = (categoryName, displayTitle) => {
+            const isExpanded = expandedSection === categoryName;
+            const isCategorySelected = selectedCategories.includes(categoryName);
+            const categoryUsers = usersList.filter(u =>
+                isClass ? u.class_name === categoryName : u.role === categoryName
+            );
+
+            return (
+                <div key={categoryName} className="border border-zinc-200 rounded-lg overflow-hidden bg-white shadow-sm transition-all">
+                    <div className="flex items-center justify-between p-3 cursor-pointer hover:bg-zinc-50 transition-colors" onClick={() => toggleSection(categoryName)}>
+                        <div className="flex items-center gap-2">
+                            <div className="text-zinc-400">
+                                {isExpanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+                            </div>
+                            <span className="text-sm font-semibold text-zinc-800">{displayTitle}</span>
+                            <span className="text-xs text-zinc-500 bg-zinc-100 px-2 py-0.5 rounded-full font-medium">{categoryUsers.length}</span>
+                        </div>
+                        <button
+                            onClick={(e) => { e.stopPropagation(); toggleCategory(categoryName); }}
+                            className={`px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wide transition-all ${
+                                isCategorySelected
+                                ? 'bg-primary/10 text-primary hover:bg-primary/20'
+                                : 'bg-zinc-100 text-zinc-500 hover:bg-zinc-200'
+                            }`}
+                        >
+                            {isCategorySelected ? 'Deselect All' : 'Select All'}
+                        </button>
+                    </div>
+
+                    {isExpanded && categoryUsers.length > 0 && (
+                        <div className="p-3 bg-zinc-50/50 border-t border-zinc-100 flex flex-wrap gap-2">
+                            {categoryUsers.map(u => {
+                                const isUserSelected = selectedUserIds.includes(u.id) || isCategorySelected;
+                                return (
+                                    <button
+                                        key={`user-${u.id}`}
+                                        onClick={() => { if (!isCategorySelected) toggleUser(u.id); }}
+                                        disabled={isCategorySelected}
+                                        className={`px-3 py-1.5 rounded-full text-xs font-semibold ring-1 ring-inset transition-all flex items-center gap-1.5 ${
+                                            isUserSelected
+                                            ? 'bg-blue-600 text-white ring-blue-600 shadow-sm opacity-100'
+                                            : 'bg-white text-zinc-700 ring-zinc-200 hover:bg-zinc-50'
+                                        } ${isCategorySelected && !selectedUserIds.includes(u.id) ? 'opacity-60 cursor-not-allowed' : ''}`}
+                                    >
+                                        {u.name} {isUserSelected && <Check className="size-3" />}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    )}
+                    {isExpanded && categoryUsers.length === 0 && (
+                        <div className="p-3 bg-zinc-50/50 border-t border-zinc-100 text-xs text-zinc-400 italic">
+                            No individuals found.
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        // Classes: nest each section under its class name (Pattern B). Roles and
+        // other lists render flat as before.
+        if (isClass) {
+            const groups = groupClassLabels(items);
+            return (
+                <div className="space-y-2.5">
+                    <h3 className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">{title}</h3>
+                    <div className="space-y-3">
+                        {groups.map(g => (
+                            g.hasSections ? (
+                                <div key={g.className} className="space-y-2">
+                                    <p className="text-[11px] font-semibold text-zinc-500 px-1">{g.className}</p>
+                                    <div className="space-y-2">
+                                        {g.rows.map(r => renderCategoryItem(r.label, `Section ${r.section}`))}
+                                    </div>
+                                </div>
+                            ) : (
+                                <React.Fragment key={g.className}>{renderCategoryItem(g.rows[0].label, g.rows[0].label)}</React.Fragment>
+                            )
+                        ))}
+                    </div>
+                </div>
+            );
+        }
+
         return (
             <div className="space-y-2.5">
                 <h3 className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider">{title}</h3>
                 <div className="space-y-2">
-                    {items.map(categoryName => {
-                        const isExpanded = expandedSection === categoryName;
-                        const isCategorySelected = selectedCategories.includes(categoryName);
-
-                        const categoryUsers = usersList.filter(u =>
-                            isClass ? u.class_name === categoryName : u.role === categoryName
-                        );
-
-                        return (
-                            <div key={categoryName} className="border border-zinc-200 rounded-lg overflow-hidden bg-white shadow-sm transition-all">
-                                <div className="flex items-center justify-between p-3 cursor-pointer hover:bg-zinc-50 transition-colors" onClick={() => toggleSection(categoryName)}>
-                                    <div className="flex items-center gap-2">
-                                        <div className="text-zinc-400">
-                                            {isExpanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
-                                        </div>
-                                        <span className="text-sm font-semibold text-zinc-800">{categoryName}</span>
-                                        <span className="text-xs text-zinc-500 bg-zinc-100 px-2 py-0.5 rounded-full font-medium">{categoryUsers.length}</span>
-                                    </div>
-                                    <button
-                                        onClick={(e) => { e.stopPropagation(); toggleCategory(categoryName); }}
-                                        className={`px-3 py-1 rounded-full text-[10px] font-bold uppercase tracking-wide transition-all ${
-                                            isCategorySelected
-                                            ? 'bg-primary/10 text-primary hover:bg-primary/20'
-                                            : 'bg-zinc-100 text-zinc-500 hover:bg-zinc-200'
-                                        }`}
-                                    >
-                                        {isCategorySelected ? 'Deselect All' : 'Select All'}
-                                    </button>
-                                </div>
-
-                                {isExpanded && categoryUsers.length > 0 && (
-                                    <div className="p-3 bg-zinc-50/50 border-t border-zinc-100 flex flex-wrap gap-2">
-                                        {categoryUsers.map(u => {
-                                            const isUserSelected = selectedUserIds.includes(u.id) || isCategorySelected;
-                                            return (
-                                                <button
-                                                    key={`user-${u.id}`}
-                                                    onClick={() => { if (!isCategorySelected) toggleUser(u.id); }}
-                                                    disabled={isCategorySelected}
-                                                    className={`px-3 py-1.5 rounded-full text-xs font-semibold ring-1 ring-inset transition-all flex items-center gap-1.5 ${
-                                                        isUserSelected
-                                                        ? 'bg-blue-600 text-white ring-blue-600 shadow-sm opacity-100'
-                                                        : 'bg-white text-zinc-700 ring-zinc-200 hover:bg-zinc-50'
-                                                    } ${isCategorySelected && !selectedUserIds.includes(u.id) ? 'opacity-60 cursor-not-allowed' : ''}`}
-                                                >
-                                                    {u.name} {isUserSelected && <Check className="size-3" />}
-                                                </button>
-                                            );
-                                        })}
-                                    </div>
-                                )}
-                                {isExpanded && categoryUsers.length === 0 && (
-                                    <div className="p-3 bg-zinc-50/50 border-t border-zinc-100 text-xs text-zinc-400 italic">
-                                        No individuals found.
-                                    </div>
-                                )}
-                            </div>
-                        );
-                    })}
+                    {items.map(categoryName => renderCategoryItem(categoryName, categoryName))}
                 </div>
             </div>
         );

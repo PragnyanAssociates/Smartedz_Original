@@ -18,6 +18,26 @@ import {
 //  changing the class clears the subject + teacher.
 // =====================================================================
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat classes list by class name.
+function groupClassRows(classes = []) {
+  const map = new Map();
+  (classes || []).forEach(c => {
+    if (!map.has(c.className)) map.set(c.className, []);
+    map.get(c.className).push(c);
+  });
+  const groups = Array.from(map.entries()).map(([className, rows]) => ({
+    className,
+    rows: [...rows].sort((x, y) => _natCmp(x.section || '', y.section || '')),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
+
 const newQuestion = () => ({
   id: Date.now() + Math.random(),
   question_text: '',
@@ -158,6 +178,24 @@ export default function ExamEditor({ examToEdit, onFinish }) {
   // Class change -> clear subject + teacher (Homework behaviour)
   const handleClassChange = (val) => {
     setDetails(d => ({ ...d, class_id: val, subject_id: '', teacher_id: '' }));
+  };
+
+  // ---- Pattern B (class, then section) for the Class picker ----------
+  // details.class_id still holds a single class_id; the separate free-text
+  // "Section (optional)" field below is left exactly as it was.
+  const classGroups = useMemo(() => groupClassRows(classes), [classes]);
+  const classMeta = useMemo(() => {
+    const c = (classes || []).find(x => String(x.id) === String(details.class_id));
+    return c ? { className: c.className, section: c.section || '' } : { className: '', section: '' };
+  }, [classes, details.class_id]);
+  const classGroup = useMemo(
+    () => classGroups.find(g => g.className === classMeta.className) || null,
+    [classGroups, classMeta]
+  );
+  // Picking a class name jumps to its first row and clears subject + teacher.
+  const pickClassName = (name) => {
+    const g = classGroups.find(x => x.className === name);
+    setDetails(d => ({ ...d, class_id: g ? String(g.rows[0].id) : '', subject_id: '', teacher_id: '' }));
   };
 
   // -----------------------------------------------------------------
@@ -310,13 +348,11 @@ export default function ExamEditor({ examToEdit, onFinish }) {
 
           <FormField label="Class" required>
             <div className="relative">
-              <select value={details.class_id} onChange={e => handleClassChange(e.target.value)}
+              <select value={classMeta.className} onChange={e => pickClassName(e.target.value)}
                 className={`${inputCls} appearance-none pr-8 cursor-pointer`}>
                 <option value="">Select class...</option>
-                {classes.map(c => (
-                  <option key={c.id} value={c.id}>
-                    {c.className}{c.section ? ` - ${c.section}` : ''}
-                  </option>
+                {classGroups.map(g => (
+                  <option key={g.className} value={g.className}>{g.className}</option>
                 ))}
               </select>
               <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -325,6 +361,22 @@ export default function ExamEditor({ examToEdit, onFinish }) {
               <p className="text-[11px] text-amber-600 mt-1 font-medium">You are not assigned to any class in the Timetable.</p>
             )}
           </FormField>
+
+          {/* Class Section — picks the class row; only when the class has sections.
+              (This is distinct from the free-text "Section (optional)" below.) */}
+          {classGroup?.hasSections && (
+            <FormField label="Class Section" required>
+              <div className="relative">
+                <select value={String(details.class_id)} onChange={e => setDetails(d => ({ ...d, class_id: e.target.value }))}
+                  className={`${inputCls} appearance-none pr-8 cursor-pointer`}>
+                  {classGroup.rows.map(r => (
+                    <option key={r.id} value={r.id}>Section {r.section}</option>
+                  ))}
+                </select>
+                <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+            </FormField>
+          )}
 
           <FormField label="Section (optional)">
             <input value={details.section} onChange={e => setDetails({ ...details, section: e.target.value })}
