@@ -18,6 +18,34 @@ const ACCENT  = '#f29132';
 const GREEN   = '#16a34a';
 const TRACK   = '#eef2f7';
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Split a "Class 11 - A" label into { className, section }.
+const _splitLabel = (label) => {
+  const s = String(label || '');
+  const i = s.lastIndexOf(' - ');
+  return i === -1 ? { className: s, section: '' } : { className: s.slice(0, i), section: s.slice(i + 3) };
+};
+
+// Pattern B helper: group class options ([{ id, name }]) by class name.
+function groupClassOpts(opts = []) {
+  const byName = new Map();
+  (opts || []).forEach(o => {
+    const { className, section } = _splitLabel(o.name);
+    if (!byName.has(className)) byName.set(className, []);
+    byName.get(className).push({ id: String(o.id), section });
+  });
+  const groups = [...byName.entries()].map(([className, rows]) => ({
+    className,
+    rows: rows.sort((a, b) => _natCmp(a.section, b.section)),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
+
 export default function FeeDashboard({ user, school, years = [], yearId, setYearId, yearName }) {
   const [data, setData]       = useState(null);
   const [loading, setLoading] = useState(true);
@@ -56,6 +84,19 @@ export default function FeeDashboard({ user, school, years = [], yearId, setYear
   const st = data?.students || {};
   const method = data?.byMethod || { online: 0, offline: 0 };
   const className = allClasses.find(c => String(c.id) === String(classId))?.name;
+
+  // ---- Pattern B (class, then section) for the Class filter ----
+  const classGroups = useMemo(() => groupClassOpts(allClasses), [allClasses]);
+  const activeClassName = useMemo(() => {
+    const c = allClasses.find(c => String(c.id) === String(classId));
+    return c ? _splitLabel(c.name).className : '';
+  }, [allClasses, classId]);
+  const activeGroup = classGroups.find(g => g.className === activeClassName) || null;
+  const pickClassName = (name) => {
+    if (!name) { setClassId(''); return; }
+    const g = classGroups.find(x => x.className === name);
+    setClassId(g ? String(g.rows[0].id) : '');
+  };
 
   const downloadPdf = () => {
     const node = printRef.current;
@@ -109,8 +150,12 @@ export default function FeeDashboard({ user, school, years = [], yearId, setYear
         <div className="flex items-center gap-4 flex-wrap">
           <LabeledSelect icon={Tag} label="Fee" value={feeType} onChange={setFeeType}
             options={[{ v: 'all', l: 'All fees' }, ...[...allFees].sort((a, b) => (a === 'Academic Fee' ? -1 : b === 'Academic Fee' ? 1 : a.localeCompare(b))).map(f => ({ v: f, l: f }))]} />
-          <LabeledSelect icon={GraduationCap} label="Class" value={classId} onChange={setClassId}
-            options={[{ v: '', l: 'All classes' }, ...allClasses.map(c => ({ v: String(c.id), l: c.name }))]} />
+          <LabeledSelect icon={GraduationCap} label="Class" value={activeClassName} onChange={pickClassName}
+            options={[{ v: '', l: 'All classes' }, ...classGroups.map(g => ({ v: g.className, l: g.className }))]} />
+          {activeGroup?.hasSections && (
+            <LabeledSelect label="Section" value={String(classId)} onChange={setClassId}
+              options={activeGroup.rows.map(r => ({ v: String(r.id), l: `Section ${r.section}` }))} />
+          )}
           <FeeYearSelect years={years} value={yearId} onChange={setYearId} />
         </div>
         <div className="flex items-center gap-3">

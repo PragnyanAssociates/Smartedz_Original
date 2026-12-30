@@ -37,6 +37,26 @@ const STATUS_STYLE = {
   failed:   'bg-zinc-50 text-zinc-700 ring-1 ring-inset ring-zinc-600/20'
 };
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat classes list by class name.
+function groupClasses(classes = []) {
+  const byName = new Map();
+  (classes || []).forEach(c => {
+    if (!byName.has(c.className)) byName.set(c.className, []);
+    byName.get(c.className).push({ id: String(c.id), section: c.section || '' });
+  });
+  const groups = [...byName.entries()].map(([className, rows]) => ({
+    className,
+    rows: rows.sort((a, b) => _natCmp(a.section, b.section)),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
+
 export default function Payments({ data, user, canEdit = true, years = [], yearId, setYearId, yearName, isActiveYear = true }) {
   const classes = data.classes || [];
   const [filters, setFilters] = useState({ status: '', class_id: '', from: '', to: '' });
@@ -86,6 +106,19 @@ export default function Payments({ data, user, canEdit = true, years = [], yearI
   const classLabel = (cid) => {
     const c = classes.find(c => String(c.id) === String(cid));
     return c ? `${c.className}${c.section ? ` - ${c.section}` : ''}` : '-';
+  };
+
+  // ---- Pattern B (class, then section) for the Class filter ----------
+  const classGroups = useMemo(() => groupClasses(classes), [classes]);
+  const activeClassName = useMemo(() => {
+    const c = classes.find(c => String(c.id) === String(filters.class_id));
+    return c ? c.className : '';
+  }, [classes, filters.class_id]);
+  const activeGroup = classGroups.find(g => g.className === activeClassName) || null;
+  const pickClassName = (name) => {
+    if (!name) { setFilters(f => ({ ...f, class_id: '' })); return; }
+    const g = classGroups.find(x => x.className === name);
+    setFilters(f => ({ ...f, class_id: g ? String(g.rows[0].id) : '' }));
   };
 
   const act = async (payment_id, action) => {
@@ -195,8 +228,12 @@ export default function Payments({ data, user, canEdit = true, years = [], yearI
         </span>
         <Select label="Status" value={filters.status} onChange={v => setFilters(f => ({ ...f, status: v }))}
           options={[{ v: '', l: 'All' }, { v: 'pending', l: 'Pending' }, { v: 'paid', l: 'Approved' }, { v: 'rejected', l: 'Rejected' }]} />
-        <Select label="Class" value={filters.class_id} onChange={v => setFilters(f => ({ ...f, class_id: v }))}
-          options={[{ v: '', l: 'All classes' }, ...classes.map(c => ({ v: String(c.id), l: `${c.className}${c.section ? ` - ${c.section}` : ''}` }))]} />
+        <Select label="Class" value={activeClassName} onChange={pickClassName}
+          options={[{ v: '', l: 'All classes' }, ...classGroups.map(g => ({ v: g.className, l: g.className }))]} />
+        {activeGroup?.hasSections && (
+          <Select label="Section" value={String(filters.class_id)} onChange={v => setFilters(f => ({ ...f, class_id: v }))}
+            options={activeGroup.rows.map(r => ({ v: String(r.id), l: `Section ${r.section}` }))} />
+        )}
         <DateField label="From" value={filters.from} onChange={v => setFilters(f => ({ ...f, from: v }))} />
         <DateField label="To" value={filters.to} onChange={v => setFilters(f => ({ ...f, to: v }))} />
         <div className="self-end pb-0.5"><FeeYearSelect years={years} value={yearId} onChange={setYearId} /></div>

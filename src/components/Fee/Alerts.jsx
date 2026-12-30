@@ -12,6 +12,26 @@ const TRIGGERS = [
   { v: 'after_due',  l: 'After due date' },
 ];
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat classes list by class name.
+function groupClasses(classes = []) {
+  const byName = new Map();
+  (classes || []).forEach(c => {
+    if (!byName.has(c.className)) byName.set(c.className, []);
+    byName.get(c.className).push({ id: String(c.id), section: c.section || '' });
+  });
+  const groups = [...byName.entries()].map(([className, rows]) => ({
+    className,
+    rows: rows.sort((a, b) => _natCmp(a.section, b.section)),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
+
 export default function Alerts({ data, user, canEdit = true, years = [], yearId, setYearId, yearName, isActiveYear = true }) {
   const classes = data.classes || [];
   const students = data.students || [];
@@ -86,6 +106,19 @@ function AutoTab({ user, classes, rules, reload, canEdit, academic_year_id, clas
   const [busyId, setBusyId] = useState(null);
 
   const set = (k, v) => setForm(f => ({ ...f, [k]: v }));
+
+  // ---- Pattern B (class, then section) for "Applies to" ----
+  const classGroups = useMemo(() => groupClasses(classes), [classes]);
+  const activeClassName = useMemo(() => {
+    const c = classes.find(c => String(c.id) === String(form.class_id));
+    return c ? c.className : '';
+  }, [classes, form.class_id]);
+  const activeGroup = classGroups.find(g => g.className === activeClassName) || null;
+  const pickClassName = (name) => {
+    if (!name) { set('class_id', ''); return; }
+    const g = classGroups.find(x => x.className === name);
+    set('class_id', g ? String(g.rows[0].id) : '');
+  };
 
   useEffect(() => { setForm(blank); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [academic_year_id]);
 
@@ -162,8 +195,12 @@ function AutoTab({ user, classes, rules, reload, canEdit, academic_year_id, clas
             {yearName && <span className="text-[10px] font-semibold text-blue-700 bg-blue-50 ring-1 ring-inset ring-blue-600/20 px-2 py-0.5 rounded-full uppercase tracking-wider">{yearName}</span>}
           </h3>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <LabeledSelect label="Applies to" value={String(form.class_id)} onChange={v => set('class_id', v)}
-              options={[{ v: '', l: 'All classes' }, ...classes.map(c => ({ v: String(c.id), l: `${c.className}${c.section ? ` - ${c.section}` : ''}` }))]} />
+            <LabeledSelect label="Applies to" value={activeClassName} onChange={pickClassName}
+              options={[{ v: '', l: 'All classes' }, ...classGroups.map(g => ({ v: g.className, l: g.className }))]} />
+            {activeGroup?.hasSections && (
+              <LabeledSelect label="Section" value={String(form.class_id)} onChange={v => set('class_id', v)}
+                options={activeGroup.rows.map(r => ({ v: String(r.id), l: `Section ${r.section}` }))} />
+            )}
             <LabeledSelect label="When" value={form.trigger_type} onChange={v => set('trigger_type', v)}
               options={TRIGGERS.map(t => ({ v: t.v, l: t.l }))} />
             {form.trigger_type !== 'on_due' && (
@@ -258,6 +295,19 @@ function ManualTab({ user, classes, students, log, reload, canEdit, academic_yea
     return students.filter(s => String(s.class_id) === String(classId)).length;
   }, [students, classId]);
 
+  // ---- Pattern B (class, then section) for the Filter ----
+  const classGroups = useMemo(() => groupClasses(classes), [classes]);
+  const activeClassName = useMemo(() => {
+    const c = classes.find(c => String(c.id) === String(classId));
+    return c ? c.className : '';
+  }, [classes, classId]);
+  const activeGroup = classGroups.find(g => g.className === activeClassName) || null;
+  const pickClassName = (name) => {
+    if (!name) { setClassId(''); return; }
+    const g = classGroups.find(x => x.className === name);
+    setClassId(g ? String(g.rows[0].id) : '');
+  };
+
   const send = async () => {
     if (!canEdit) return;
     if (!message.trim()) return alert('Please enter a message.');
@@ -299,8 +349,12 @@ function ManualTab({ user, classes, students, log, reload, canEdit, academic_yea
         </h3>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <LabeledSelect label="Filter" value={classId} onChange={setClassId}
-            options={[{ v: '', l: 'All classes' }, ...classes.map(c => ({ v: String(c.id), l: `${c.className}${c.section ? ` - ${c.section}` : ''}` }))]} />
+          <LabeledSelect label="Filter" value={activeClassName} onChange={pickClassName}
+            options={[{ v: '', l: 'All classes' }, ...classGroups.map(g => ({ v: g.className, l: g.className }))]} />
+          {activeGroup?.hasSections && (
+            <LabeledSelect label="Section" value={String(classId)} onChange={setClassId}
+              options={activeGroup.rows.map(r => ({ v: String(r.id), l: `Section ${r.section}` }))} />
+          )}
           <div className="flex flex-col justify-end">
             <div className="inline-flex items-center gap-2 text-xs text-zinc-600 bg-zinc-50 ring-1 ring-black/5 shadow-sm rounded-md px-3 h-9">
               <Users className="size-4 text-primary" />

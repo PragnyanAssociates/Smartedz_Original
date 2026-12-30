@@ -6,7 +6,7 @@ import apiClient from '../../api/client';
 import { MdArrowBack } from 'react-icons/md';
 import { useAuth } from '../../context/AuthContext';
 import { usePermissions } from '../../Screens/PermissionsContext';
-import { Users, Loader2, Check, Megaphone, ChevronDown, ChevronRight, Camera } from 'lucide-react';
+import { Users, Loader2, Check, Megaphone, ChevronDown, ChevronRight, Camera, GraduationCap } from 'lucide-react';
 
 // Natural, number-aware compare so "Class 2" sorts before "Class 10".
 const natCmp = (a, b) =>
@@ -273,9 +273,18 @@ const CreateGroupScreen = ({ onBack, onGroupCreated, isEmbedded = false }) => {
                     <div className="space-y-3">
                         {groups.map(g => (
                             g.hasSections ? (
-                                <div key={g.className} className="space-y-2">
-                                    <p className="text-[11px] font-semibold text-zinc-500 px-1">{g.className}</p>
-                                    <div className="space-y-2">
+                                // A class with sections is one visually-contained block: a
+                                // header bar naming the class, with its sections nested inside
+                                // a tinted container so they clearly belong to that class.
+                                <div key={g.className} className="rounded-xl border border-zinc-200 bg-zinc-50/60 overflow-hidden shadow-sm">
+                                    <div className="flex items-center gap-2 px-3.5 py-2.5 bg-zinc-100/80 border-b border-zinc-200">
+                                        <GraduationCap className="size-4 text-primary shrink-0" />
+                                        <span className="text-sm font-bold text-zinc-800 tracking-tight">{g.className}</span>
+                                        <span className="ml-auto text-[10px] font-semibold text-zinc-500 bg-white px-2 py-0.5 rounded-full ring-1 ring-inset ring-zinc-200">
+                                            {g.rows.length} section{g.rows.length === 1 ? '' : 's'}
+                                        </span>
+                                    </div>
+                                    <div className="p-2.5 space-y-2">
                                         {g.rows.map(r => renderCategoryItem(r.label, `Section ${r.section}`))}
                                     </div>
                                 </div>

@@ -7,6 +7,26 @@ const inr = (n) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
     .format(Number(n) || 0);
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat classes list by class name.
+function groupClasses(classes = []) {
+  const byName = new Map();
+  (classes || []).forEach(c => {
+    if (!byName.has(c.className)) byName.set(c.className, []);
+    byName.get(c.className).push({ id: String(c.id), section: c.section || '' });
+  });
+  const groups = [...byName.entries()].map(([className, rows]) => ({
+    className,
+    rows: rows.sort((a, b) => _natCmp(a.section, b.section)),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
+
 // canEdit arrives from FeeManagement with the closed-year lock already
 // folded in - a previous year's concessions are visible but never writable.
 export default function Concession({ data, fetchData, user, canEdit = true, years = [], yearId, setYearId, yearName, isActiveYear = true }) {
@@ -75,8 +95,20 @@ export default function Concession({ data, fetchData, user, canEdit = true, year
     }
   };
 
-  const useDropdown = classes.length > 6;
   const classLabel  = (c) => `${c.className}${c.section ? ` - ${c.section}` : ''}`;
+
+  // ---- Pattern B (class, then section) — a class is always required ----
+  const classGroups = useMemo(() => groupClasses(classes), [classes]);
+  const activeClassName = useMemo(() => {
+    const c = classes.find(c => String(c.id) === String(activeClass));
+    return c ? c.className : '';
+  }, [classes, activeClass]);
+  const activeGroup = classGroups.find(g => g.className === activeClassName) || null;
+  const pickClassName = (name) => {
+    const g = classGroups.find(x => x.className === name);
+    if (g) setActiveClass(String(g.rows[0].id));
+  };
+  const selectCls = 'h-9 w-full appearance-none rounded border border-zinc-200 shadow-sm bg-white pl-2 pr-7 text-xs font-medium text-zinc-700 outline-none focus:ring-1 focus:ring-primary/40 cursor-pointer';
 
   return (
     <div className="space-y-6">
@@ -101,28 +133,24 @@ export default function Concession({ data, fetchData, user, canEdit = true, year
               <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-zinc-500 uppercase tracking-wider shrink-0">
                 <GraduationCap className="size-3.5 shrink-0" /> Class
               </span>
-              {useDropdown ? (
+              <div className="flex flex-wrap items-center gap-1.5">
                 <div className="relative w-40">
-                  <select value={activeClass} onChange={e => setActiveClass(e.target.value)}
-                    className="h-9 w-full appearance-none rounded border border-zinc-200 shadow-sm bg-white pl-2 pr-7 text-xs font-medium text-zinc-700 outline-none focus:ring-1 focus:ring-primary/40 cursor-pointer">
-                    {classes.map(c => <option key={c.id} value={c.id}>{classLabel(c)}</option>)}
+                  <select value={activeClassName} onChange={e => pickClassName(e.target.value)}
+                    className={selectCls}>
+                    {classGroups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
                   </select>
                   <ChevronDown className="size-3.5 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
                 </div>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {classes.map(c => (
-                    <button key={c.id} onClick={() => setActiveClass(String(c.id))}
-                      className={`px-2.5 py-1.5 rounded-md text-[10px] font-semibold uppercase tracking-wider transition-colors ${
-                        String(activeClass) === String(c.id)
-                          ? 'bg-primary/10 text-primary ring-1 ring-inset ring-primary/20 shadow-sm'
-                          : 'bg-white text-zinc-500 ring-1 ring-zinc-200 shadow-sm hover:bg-zinc-50 hover:text-zinc-700'
-                      }`}>
-                      {classLabel(c)}
-                    </button>
-                  ))}
-                </div>
-              )}
+                {activeGroup?.hasSections && (
+                  <div className="relative w-32">
+                    <select value={String(activeClass)} onChange={e => setActiveClass(e.target.value)}
+                      className={selectCls}>
+                      {activeGroup.rows.map(r => <option key={r.id} value={r.id}>Section {r.section}</option>)}
+                    </select>
+                    <ChevronDown className="size-3.5 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+                )}
+              </div>
             </div>
           </>
         )}

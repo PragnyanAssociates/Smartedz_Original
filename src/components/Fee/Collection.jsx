@@ -7,6 +7,26 @@ const inr = (n) =>
   new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })
     .format(Number(n) || 0);
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat classes list by class name.
+function groupClasses(classes = []) {
+  const byName = new Map();
+  (classes || []).forEach(c => {
+    if (!byName.has(c.className)) byName.set(c.className, []);
+    byName.get(c.className).push({ id: String(c.id), section: c.section || '' });
+  });
+  const groups = [...byName.entries()].map(([className, rows]) => ({
+    className,
+    rows: rows.sort((a, b) => _natCmp(a.section, b.section)),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
+
 // The roster is always one fee x one class x one academic year.
 export default function Collection({ data, user, years = [], yearId, setYearId, yearName }) {
   const classes = data.classes || [];
@@ -35,6 +55,18 @@ export default function Collection({ data, user, years = [], yearId, setYearId, 
   const classLabel = (cid) => {
     const c = classes.find(c => String(c.id) === String(cid));
     return c ? `${c.className}${c.section ? ` - ${c.section}` : ''}` : '-';
+  };
+
+  // ---- Pattern B (class, then section) — a class is always required ----
+  const classGroups = useMemo(() => groupClasses(classes), [classes]);
+  const activeClassName = useMemo(() => {
+    const c = classes.find(c => String(c.id) === String(classId));
+    return c ? c.className : '';
+  }, [classes, classId]);
+  const activeGroup = classGroups.find(g => g.className === activeClassName) || null;
+  const pickClassName = (name) => {
+    const g = classGroups.find(x => x.className === name);
+    if (g) setClassId(String(g.rows[0].id));
   };
 
   // Fee-type options from the plans we already have (Academic first).
@@ -126,8 +158,12 @@ export default function Collection({ data, user, years = [], yearId, setYearId, 
           <FeeYearSelect years={years} value={yearId} onChange={setYearId} />
           <LabeledSelect icon={Tag} label="Fee" value={feeType} onChange={setFeeType}
             options={feeTypes.length ? feeTypes.map(t => ({ v: t, l: t })) : [{ v: '', l: 'No fees set' }]} />
-          <LabeledSelect icon={GraduationCap} label="Class" value={classId} onChange={setClassId}
-            options={classes.map(c => ({ v: String(c.id), l: `${c.className}${c.section ? ` - ${c.section}` : ''}` }))} />
+          <LabeledSelect icon={GraduationCap} label="Class" value={activeClassName} onChange={pickClassName}
+            options={classGroups.map(g => ({ v: g.className, l: g.className }))} />
+          {activeGroup?.hasSections && (
+            <LabeledSelect label="Section" value={String(classId)} onChange={setClassId}
+              options={activeGroup.rows.map(r => ({ v: String(r.id), l: `Section ${r.section}` }))} />
+          )}
           <button onClick={downloadList} disabled={inScope.length === 0}
             className="inline-flex items-center justify-center gap-1.5 h-9 px-4 shrink-0 bg-primary text-white rounded-md text-xs font-semibold hover:bg-primary/90 transition-colors shadow-sm disabled:opacity-50">
             <Download className="size-3.5" /> Download

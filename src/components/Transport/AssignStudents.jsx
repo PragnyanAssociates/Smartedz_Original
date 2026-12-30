@@ -2,6 +2,26 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { UserCheck, Users, Route as RouteIcon, ChevronDown, Search, Check, Trash2, Plus, MapPin, GraduationCap } from 'lucide-react';
 import { API_BASE_URL } from '../../apiConfig';
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat classes list by class name.
+function groupClasses(classes = []) {
+  const byName = new Map();
+  (classes || []).forEach(c => {
+    if (!byName.has(c.className)) byName.set(c.className, []);
+    byName.get(c.className).push({ id: String(c.id), section: c.section || '' });
+  });
+  const groups = [...byName.entries()].map(([className, rows]) => ({
+    className,
+    rows: rows.sort((a, b) => _natCmp(a.section, b.section)),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
+
 export default function AssignStudents({ user, canEdit, canDelete }) {
   const [routes, setRoutes]   = useState([]);
   const [routeId, setRouteId] = useState('');
@@ -77,6 +97,19 @@ export default function AssignStudents({ user, canEdit, canDelete }) {
   const pointTitle = (id) => points.find(p => String(p.id) === String(id))?.title || '-';
   const classLabel = (cid) => { const c = classes.find(c => String(c.id) === String(cid)); return c ? `${c.className}${c.section ? ` - ${c.section}` : ''}` : '-'; };
 
+  // ---- Pattern B (class, then section) for the add-students class picker ----
+  const classGroups = useMemo(() => groupClasses(classes), [classes]);
+  const activeClassName = useMemo(() => {
+    const c = classes.find(c => String(c.id) === String(classId));
+    return c ? c.className : '';
+  }, [classes, classId]);
+  const activeGroup = classGroups.find(g => g.className === activeClassName) || null;
+  const pickClassName = (name) => {
+    if (!name) { setClassId(''); return; }
+    const g = classGroups.find(x => x.className === name);
+    setClassId(g ? String(g.rows[0].id) : '');
+  };
+
   const toggle = (id) => setPicked(p => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const filteredStudents = students.filter(s => !search.trim() || (s.name || '').toLowerCase().includes(search.trim().toLowerCase()) || String(s.roll_no || '').includes(search.trim()));
   // "Select all" skips students already on this route AND those on another route
@@ -149,13 +182,23 @@ export default function AssignStudents({ user, canEdit, canDelete }) {
               </div>
               <div className="p-4 space-y-3">
                 <Field label="1 - Select class">
-                  <div className="relative">
-                    <select value={classId} onChange={e => setClassId(e.target.value)} className={`${inputCls} appearance-none pl-8 pr-8 cursor-pointer`}>
-                      <option value="">Choose class...</option>
-                      {classes.map(c => <option key={c.id} value={c.id}>{classLabel(c.id)}</option>)}
-                    </select>
-                    <GraduationCap className="size-4 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                    <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="relative flex-1">
+                      <select value={activeClassName} onChange={e => pickClassName(e.target.value)} className={`${inputCls} appearance-none pl-8 pr-8 cursor-pointer`}>
+                        <option value="">Choose class...</option>
+                        {classGroups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
+                      </select>
+                      <GraduationCap className="size-4 text-zinc-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    </div>
+                    {activeGroup?.hasSections && (
+                      <div className="relative flex-1">
+                        <select value={String(classId)} onChange={e => setClassId(e.target.value)} className={`${inputCls} appearance-none pr-8 cursor-pointer`}>
+                          {activeGroup.rows.map(r => <option key={r.id} value={r.id}>Section {r.section}</option>)}
+                        </select>
+                        <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      </div>
+                    )}
                   </div>
                 </Field>
 
