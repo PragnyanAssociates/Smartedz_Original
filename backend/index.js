@@ -1515,7 +1515,13 @@ app.get('/api/admin/users-export/:instId', async (req, res) => {
         const scope = (req.query.scope || 'all').toString();
         const isClassScope = scope.startsWith('class:');
         const specificClass = isClassScope ? parseInt(scope.slice(6), 10) : null;
-        const includeStudents = scope === 'all' || scope === 'students' || isClassScope;
+        // "classes:<id,id,…>" = one WHOLE class = all of its section rows,
+        // exported together (each section still gets its own sub-heading).
+        const isClassesScope = scope.startsWith('classes:');
+        const classIdList = isClassesScope
+            ? scope.slice(8).split(',').map(s => parseInt(s, 10)).filter(Boolean)
+            : (specificClass != null ? [specificClass] : null);
+        const includeStudents = scope === 'all' || scope === 'students' || isClassScope || isClassesScope;
         const includeTeachers = scope === 'all' || scope === 'teachers';
         const includeOther = scope === 'all' || scope === 'other';
 
@@ -1633,7 +1639,7 @@ app.get('/api/admin/users-export/:instId', async (req, res) => {
 
         if (includeStudents) {
             heading('STUDENTS');
-            const cids = (specificClass != null ? [specificClass] : Object.keys(studentsByClass).map(Number))
+            const cids = (classIdList ? classIdList : Object.keys(studentsByClass).map(Number))
                 .filter(cid => studentsByClass[cid] && studentsByClass[cid].length)
                 .sort((a, b) => labelOf(a).localeCompare(labelOf(b), undefined, { numeric: true }));
             if (cids.length === 0) subHeading('No students found for this selection');
@@ -1665,7 +1671,7 @@ app.get('/api/admin/users-export/:instId', async (req, res) => {
         for (let i = 1; i <= maxCols; i++) ws.getColumn(i).width = widths[i - 1] || 14;
         ws.views = [{ state: 'frozen', xSplit: 2, ySplit: 0 }];
 
-        const scopeTag = isClassScope ? `Class_${labelOf(specificClass)}` : scope.charAt(0).toUpperCase() + scope.slice(1);
+        const scopeTag = isClassesScope ? `Class_${labelOf(classIdList[0]).replace(/\s*-\s*\S+$/, '')}_AllSections` : isClassScope ? `Class_${labelOf(specificClass)}` : scope.charAt(0).toUpperCase() + scope.slice(1);
         const fileSafe = `${inst.name || 'institution'}_Users_${scopeTag}_${yLabel}`.replace(/[^a-z0-9\-_ ]/gi, '_').replace(/\s+/g, '_');
         res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         res.setHeader('Content-Disposition', `attachment; filename="${fileSafe}.xlsx"`);
@@ -3873,7 +3879,13 @@ app.get('/api/admin/attendance-export/:instId', async (req, res) => {
         const scope = (req.query.scope || 'all').toString();
         const isClassScope = scope.startsWith('class:');
         const specificClass = isClassScope ? parseInt(scope.slice(6), 10) : null;
-        const includeStudents = scope === 'all' || scope === 'students' || isClassScope;
+        // "classes:<id,id,…>" = one WHOLE class = all of its section rows,
+        // exported together (each section still gets its own sub-heading).
+        const isClassesScope = scope.startsWith('classes:');
+        const classIdList = isClassesScope
+            ? scope.slice(8).split(',').map(s => parseInt(s, 10)).filter(Boolean)
+            : (specificClass != null ? [specificClass] : null);
+        const includeStudents = scope === 'all' || scope === 'students' || isClassScope || isClassesScope;
         const includeTeachers = scope === 'all' || scope === 'teachers';
         const includeOther = scope === 'all' || scope === 'other';
 
@@ -4007,7 +4019,7 @@ app.get('/api/admin/attendance-export/:instId', async (req, res) => {
 
         if (includeStudents) {
             sectionHeading('STUDENTS');
-            const cids = (specificClass != null ? [specificClass] : Object.keys(studentsByClass).map(Number))
+            const cids = (classIdList ? classIdList : Object.keys(studentsByClass).map(Number))
                 .filter(cid => studentsByClass[cid] && studentsByClass[cid].length)
                 .sort((a, b) => labelOf(a).localeCompare(labelOf(b), undefined, { numeric: true }));
             if (cids.length === 0) { subHeading('No students found for this selection'); }
@@ -4042,7 +4054,7 @@ app.get('/api/admin/attendance-export/:instId', async (req, res) => {
         ws.getColumn(2 + months.length + 2).width = 8;
         ws.views = [{ state: 'frozen', xSplit: 2 }];
 
-        const scopeTag = isClassScope ? `Class_${labelOf(specificClass)}` : scope.charAt(0).toUpperCase() + scope.slice(1);
+        const scopeTag = isClassesScope ? `Class_${labelOf(classIdList[0]).replace(/\s*-\s*\S+$/, '')}_AllSections` : isClassScope ? `Class_${labelOf(specificClass)}` : scope.charAt(0).toUpperCase() + scope.slice(1);
         const fileSafe = `${inst.name || 'institution'}_Attendance_${scopeTag}_${year.name || 'year'}`
             .replace(/[^a-z0-9\-_ ]/gi, '_').replace(/\s+/g, '_');
         res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -6452,6 +6464,12 @@ app.get('/api/admin/marks-export/:instId', async (req, res) => {
         const scope = (req.query.scope || 'all').toString();
         const isClassScope = scope.startsWith('class:');
         const specificClass = isClassScope ? parseInt(scope.slice(6), 10) : null;
+        // "classes:<id,id,…>" = one WHOLE class = all of its section rows,
+        // exported together (each section still gets its own sub-heading).
+        const isClassesScope = scope.startsWith('classes:');
+        const classIdList = isClassesScope
+            ? scope.slice(8).split(',').map(s => parseInt(s, 10)).filter(Boolean)
+            : (specificClass != null ? [specificClass] : null);
 
         let year;
         if (req.query.yearId) {
@@ -6610,7 +6628,7 @@ app.get('/api/admin/marks-export/:instId', async (req, res) => {
         const pctColor = (p) => p == null ? 'FF9CA3AF' : (p >= 80 ? 'FF059669' : p >= 50 ? 'FF2563EB' : 'FFDC2626');
 
         let widestSubjects = 0;
-        const cids = (specificClass != null ? [specificClass] : Object.keys(studentsByClass).map(Number))
+        const cids = (classIdList ? classIdList : Object.keys(studentsByClass).map(Number))
             .filter(cid => studentsByClass[cid] && studentsByClass[cid].length)
             .sort((a, b) => labelOf(a).localeCompare(labelOf(b), undefined, { numeric: true }));
         cids.forEach(cid => { widestSubjects = Math.max(widestSubjects, subjectsForClass(cid).length); });
@@ -6728,7 +6746,7 @@ app.get('/api/admin/marks-export/:instId', async (req, res) => {
         ws.getColumn(3 + widestSubjects + 2).width = 8;
         ws.views = [{ state: 'frozen', xSplit: 3 }];
 
-        const scopeTag = isClassScope ? `Class_${labelOf(specificClass)}` : 'All';
+        const scopeTag = isClassesScope ? `Class_${labelOf(classIdList[0]).replace(/\s*-\s*\S+$/, '')}_AllSections` : isClassScope ? `Class_${labelOf(specificClass)}` : 'All';
         const fileSafe = `${inst.name || 'institution'}_Marks_${scopeTag}_${yLabel}`.replace(/[^a-z0-9\-_ ]/gi, '_').replace(/\s+/g, '_');
         res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         res.setHeader('Content-Disposition', `attachment; filename="${fileSafe}.xlsx"`);
@@ -7249,7 +7267,13 @@ app.get('/api/admin/performance-export/:instId', async (req, res) => {
         const scope = (req.query.scope || 'all').toString();
         const isClassScope = scope.startsWith('class:');
         const specificClass = isClassScope ? parseInt(scope.slice(6), 10) : null;
-        const includeStudents = scope === 'all' || scope === 'students' || isClassScope;
+        // "classes:<id,id,…>" = one WHOLE class = all of its section rows,
+        // exported together (each section still gets its own sub-heading).
+        const isClassesScope = scope.startsWith('classes:');
+        const classIdList = isClassesScope
+            ? scope.slice(8).split(',').map(s => parseInt(s, 10)).filter(Boolean)
+            : (specificClass != null ? [specificClass] : null);
+        const includeStudents = scope === 'all' || scope === 'students' || isClassScope || isClassesScope;
         const includeTeachers = scope === 'all' || scope === 'teachers';
 
         let year;
@@ -7355,7 +7379,7 @@ app.get('/api/admin/performance-export/:instId', async (req, res) => {
 
         const teacherExamCols = examTypes.filter(t => examHasDataSchool[t.id]);
 
-        const cids = (specificClass != null ? [specificClass] : Object.keys(studentsByClass).map(Number))
+        const cids = (classIdList ? classIdList : Object.keys(studentsByClass).map(Number))
             .filter(cid => studentsByClass[cid] && studentsByClass[cid].length)
             .sort((a, b) => labelOf(a).localeCompare(labelOf(b), undefined, { numeric: true }));
         let widestSubjects = 0;
@@ -7507,7 +7531,7 @@ app.get('/api/admin/performance-export/:instId', async (req, res) => {
         for (let i = 3; i <= maxCols; i++) ws.getColumn(i).width = 12;
         ws.views = [{ state: 'frozen', xSplit: 2 }];
 
-        const scopeTag = isClassScope ? `Class_${labelOf(specificClass)}` : scope.charAt(0).toUpperCase() + scope.slice(1);
+        const scopeTag = isClassesScope ? `Class_${labelOf(classIdList[0]).replace(/\s*-\s*\S+$/, '')}_AllSections` : isClassScope ? `Class_${labelOf(specificClass)}` : scope.charAt(0).toUpperCase() + scope.slice(1);
         const fileSafe = `${inst.name || 'institution'}_Performance_${scopeTag}_${yLabel}`.replace(/[^a-z0-9\-_ ]/gi, '_').replace(/\s+/g, '_');
         res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
         res.setHeader('Content-Disposition', `attachment; filename="${fileSafe}.xlsx"`);

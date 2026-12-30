@@ -6,6 +6,28 @@ import { useAuth } from '../context/AuthContext';
 // Sentinel value for the special "Alumni (Passout)" destination.
 const ALUMNI_TARGET = 'ALUMNI';
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat `classes` rows by class name. A no-section
+// class is a single row with section null/empty. `hasSections` drives whether
+// a section dropdown is shown.
+function groupClassRows(classes = []) {
+  const map = new Map();
+  (classes || []).forEach(c => {
+    if (!map.has(c.className)) map.set(c.className, []);
+    map.get(c.className).push(c);
+  });
+  const groups = Array.from(map.entries()).map(([className, rows]) => ({
+    className,
+    rows: [...rows].sort((x, y) => _natCmp(x.section || '', y.section || '')),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
+
 export default function PromotionTab({ data, fetchData }) {
   const { user } = useAuth();
   const [sourceClassId, setSourceClassId]       = useState('');
@@ -93,6 +115,45 @@ export default function PromotionTab({ data, fetchData }) {
   const activeYearName = activeYear ? (activeYear.name || activeYear.year_name || '') : '';
 
   const classLabel = (c) => `${c.className}${c.section ? ` - ${c.section}` : ''}`;
+
+  // ---- Pattern B (class, then section) --------------------------------
+  // Source and destination both still resolve to a single class_id, so the
+  // promotion / alumni logic below is untouched. This only changes HOW the
+  // class is chosen (class dropdown + a section dropdown that appears only
+  // when the chosen class has sections). The destination keeps its special
+  // "Alumni (Passout)" option.
+  const classGroups = useMemo(() => groupClassRows(data.classes), [data.classes]);
+
+  // Source
+  const sourceMeta = useMemo(() => {
+    const c = (data.classes || []).find(x => String(x.id) === String(sourceClassId));
+    return c ? { className: c.className, section: c.section || '' } : { className: '', section: '' };
+  }, [data.classes, sourceClassId]);
+  const sourceGroup = useMemo(
+    () => classGroups.find(g => g.className === sourceMeta.className) || null,
+    [classGroups, sourceMeta]
+  );
+  const pickSourceClassName = (name) => {
+    const g = classGroups.find(x => x.className === name);
+    if (g) { setSourceClassId(String(g.rows[0].id)); setSelectedStudents([]); }
+  };
+
+  // Destination (may also be the Alumni sentinel)
+  const targetMeta = useMemo(() => {
+    if (target.classId === ALUMNI_TARGET) return { className: ALUMNI_TARGET, section: '' };
+    const c = (data.classes || []).find(x => String(x.id) === String(target.classId));
+    return c ? { className: c.className, section: c.section || '' } : { className: '', section: '' };
+  }, [data.classes, target.classId]);
+  const targetGroup = useMemo(
+    () => (target.classId === ALUMNI_TARGET ? null : classGroups.find(g => g.className === targetMeta.className) || null),
+    [classGroups, targetMeta, target.classId]
+  );
+  const pickTargetClassName = (name) => {
+    if (name === ALUMNI_TARGET) { setTarget({ classId: ALUMNI_TARGET, section: '' }); return; }
+    if (!name) { setTarget({ classId: '', section: '' }); return; }
+    const g = classGroups.find(x => x.className === name);
+    if (g) setTarget({ classId: String(g.rows[0].id), section: '' });
+  };
 
   // --- Normal class promotion -------------------------------------
   //  The backend keeps roll numbers unique within the destination class:
@@ -254,17 +315,34 @@ export default function PromotionTab({ data, fetchData }) {
           </h4>
 
           <div className="space-y-3 mb-5 shrink-0">
-            <div className="relative">
-              <select
-                value={sourceClassId}
-                onChange={e => { setSourceClassId(e.target.value); setSelectedStudents([]); }}
-                className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none transition-colors">
-                {data.classes.length === 0 && <option value="">No classes available</option>}
-                {data.classes.map(c => (
-                  <option key={c.id} value={c.id}>{classLabel(c)}</option>
-                ))}
-              </select>
-              <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <div className="flex flex-col sm:flex-row gap-2">
+              {/* Source class */}
+              <div className="relative flex-1 min-w-0">
+                <select
+                  value={sourceMeta.className}
+                  onChange={e => pickSourceClassName(e.target.value)}
+                  className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none transition-colors">
+                  {classGroups.length === 0 && <option value="">No classes available</option>}
+                  {classGroups.map(g => (
+                    <option key={g.className} value={g.className}>{g.className}</option>
+                  ))}
+                </select>
+                <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              </div>
+              {/* Source section - only when the class has sections */}
+              {sourceGroup?.hasSections && (
+                <div className="relative flex-1 min-w-0 sm:max-w-[46%]">
+                  <select
+                    value={String(sourceClassId)}
+                    onChange={e => { setSourceClassId(e.target.value); setSelectedStudents([]); }}
+                    className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none transition-colors">
+                    {sourceGroup.rows.map(r => (
+                      <option key={r.id} value={r.id}>Section {r.section}</option>
+                    ))}
+                  </select>
+                  <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              )}
             </div>
 
             <div className="relative">
@@ -340,18 +418,35 @@ export default function PromotionTab({ data, fetchData }) {
               <label className="text-xs font-medium text-zinc-600 mb-1.5 block">
                 Target Class <span className="text-accent">*</span>
               </label>
-              <div className="relative">
-                <select
-                  className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none transition-colors"
-                  value={target.classId}
-                  onChange={e => setTarget({ ...target, classId: e.target.value })}>
-                  <option value="">Select Target Class...</option>
-                  {data.classes.map(c => (
-                    <option key={c.id} value={c.id}>{classLabel(c)}</option>
-                  ))}
-                  <option value={ALUMNI_TARGET}>Alumni (Passout)</option>
-                </select>
-                <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <div className="flex flex-col sm:flex-row gap-2">
+                {/* Destination class (or Alumni) */}
+                <div className="relative flex-1 min-w-0">
+                  <select
+                    className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none transition-colors"
+                    value={targetMeta.className}
+                    onChange={e => pickTargetClassName(e.target.value)}>
+                    <option value="">Select Target Class...</option>
+                    {classGroups.map(g => (
+                      <option key={g.className} value={g.className}>{g.className}</option>
+                    ))}
+                    <option value={ALUMNI_TARGET}>Alumni (Passout)</option>
+                  </select>
+                  <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+                {/* Destination section - only when the class has sections */}
+                {targetGroup?.hasSections && (
+                  <div className="relative flex-1 min-w-0 sm:max-w-[46%]">
+                    <select
+                      className="h-9 w-full rounded-md border border-zinc-200 bg-white pl-3 pr-8 text-sm text-zinc-900 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none transition-colors"
+                      value={String(target.classId)}
+                      onChange={e => setTarget({ ...target, classId: e.target.value })}>
+                      {targetGroup.rows.map(r => (
+                        <option key={r.id} value={r.id}>Section {r.section}</option>
+                      ))}
+                    </select>
+                    <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  </div>
+                )}
               </div>
             </div>
 

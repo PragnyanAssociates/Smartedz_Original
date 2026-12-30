@@ -11,6 +11,30 @@ function openUsersPrint(html) {
   w.document.open(); w.document.write(html); w.document.close();
 }
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat `classes` array (one row per
+// className+section) by class name. A no-section class is a single row with
+// section null/empty. Returns groups sorted naturally, each with its section
+// rows sorted A,B,C… and a `hasSections` flag that drives whether a section
+// dropdown is shown.
+function groupClassRows(classes = []) {
+  const map = new Map();
+  (classes || []).forEach(c => {
+    if (!map.has(c.className)) map.set(c.className, []);
+    map.get(c.className).push(c);
+  });
+  const groups = Array.from(map.entries()).map(([className, rows]) => ({
+    className,
+    rows: [...rows].sort((x, y) => _natCmp(x.section || '', y.section || '')),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
+
 export default function UserTab({ data, fetchData, user }) {
   const [activeRoleTab, setActiveRoleTab] = useState('all');
   const [activeClass, setActiveClass]     = useState('');   // a real class id; the class filter is Student-only and has no "All Classes" option
@@ -72,6 +96,54 @@ export default function UserTab({ data, fetchData, user }) {
     if (classFilters.length === 0) return false;
     return activeRoleTab.toLowerCase().includes('student');
   }, [classFilters, activeRoleTab]);
+
+  // ---- Pattern B (class, then section) --------------------------------
+  // The flat class list grouped by name, with a per-class-row student count.
+  // `activeClass` still holds a single class_id, so all downstream filtering,
+  // sorting and the printable list are completely unchanged - this only
+  // changes HOW the class is chosen (a class dropdown, plus a section dropdown
+  // that appears only when the chosen class actually has sections).
+  const classGroups = useMemo(() => groupClassRows(data.classes), [data.classes]);
+  const classCountById = useMemo(() => {
+    const m = {};
+    activeUsers.forEach(u => { if (u.class_id) m[u.class_id] = (m[u.class_id] || 0) + 1; });
+    return m;
+  }, [activeUsers]);
+  const activeClassMeta = useMemo(() => {
+    const c = (data.classes || []).find(x => String(x.id) === String(activeClass));
+    return c ? { className: c.className, section: c.section || '' } : { className: '', section: '' };
+  }, [data.classes, activeClass]);
+  const activeGroup = useMemo(
+    () => classGroups.find(g => g.className === activeClassMeta.className) || null,
+    [classGroups, activeClassMeta]
+  );
+  // Pick a class name -> jump to its first section (or its sole no-section row).
+  const pickFilterClassName = (className) => {
+    const g = classGroups.find(x => x.className === className);
+    if (g) setActiveClass(String(g.rows[0].id));
+  };
+
+  // Same grouping, used by the Create/Edit modal's Class Assignment field.
+  const formClassMeta = useMemo(() => {
+    const c = (data.classes || []).find(x => String(x.id) === String(form.class_id));
+    return c ? { className: c.className, section: c.section || '' } : { className: '', section: '' };
+  }, [data.classes, form.class_id]);
+  const formGroup = useMemo(
+    () => classGroups.find(g => g.className === formClassMeta.className) || null,
+    [classGroups, formClassMeta]
+  );
+  // Picking a class in the modal sets BOTH the class_id (first section / sole
+  // row) and the matching section string on the user record.
+  const pickFormClassName = (className) => {
+    const g = classGroups.find(x => x.className === className);
+    if (!g) { setForm(f => ({ ...f, class_id: '', section: '' })); return; }
+    const first = g.rows[0];
+    setForm(f => ({ ...f, class_id: String(first.id), section: first.section || '' }));
+  };
+  const pickFormSectionId = (id) => {
+    const row = (formGroup?.rows || []).find(r => String(r.id) === String(id));
+    setForm(f => ({ ...f, class_id: String(id), section: row ? (row.section || '') : '' }));
+  };
 
   // Keep a real class selected at all times (no "All Classes" option).
   // Defaults to the first class and re-points if the current one disappears.
@@ -323,8 +395,6 @@ export default function UserTab({ data, fetchData, user }) {
     setActiveRoleTab(roleName);
   };
 
-  const useDropdown = classFilters.length > 6;
-
   // First-column header text:
   //  - Student tab     -> "Roll"  (rows show real roll numbers)
   //  - Every other tab -> "S.No"  (rows show a running serial number),
@@ -380,7 +450,7 @@ export default function UserTab({ data, fetchData, user }) {
       const isStudent = (u.role || '').toLowerCase().includes('student');
       const first = onStudentTab ? (u.roll_no || '-') : (serialMap[u.id] || '-');
       const assignment = isStudent && cls
-        ? `${cls.className}${u.section ? ` - ${u.section}` : ''}`
+        ? `${cls.className}${(cls.section || u.section) ? ` - ${cls.section || u.section}` : ''}`
         : isTeacher ? (teacherSubjectNames(u.id) || 'Unassigned') : '-';
       const contact = [u.email, u.username ? '@' + u.username : ''].filter(Boolean).join('  ');
       return `<tr><td class="num">${_esc(first)}</td><td><strong>${_esc(u.name)}</strong>${contact ? `<div class="sub">${_esc(contact)}</div>` : ''}</td><td>${_esc(u.role)}</td><td>${_esc(assignment)}</td><td>${_esc(u.status || 'active')}</td></tr>`;
@@ -474,38 +544,42 @@ export default function UserTab({ data, fetchData, user }) {
           </div>
         </div>
 
-        {/* Class filter - Student tab only, single class selected (no "All Classes") */}
+        {/* Class filter - Student tab only. Pattern B: pick a class, then a
+            section (the section dropdown shows only when the class has any). */}
         {showClassFilter && (
-          <div className="flex items-center gap-3 flex-wrap bg-zinc-50/50 p-2.5 rounded-md ring-1 ring-black/5">
-            <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-zinc-500 uppercase tracking-wider pl-1">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 bg-zinc-50/50 p-2.5 rounded-md ring-1 ring-black/5">
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-zinc-500 uppercase tracking-wider pl-1 shrink-0">
               <GraduationCap className="size-3.5 shrink-0" /> Class Filter
             </span>
-            {useDropdown ? (
-              <div className="relative w-full sm:w-auto">
+            <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+              {/* Class */}
+              <div className="relative w-full sm:w-44">
                 <select
-                  value={activeClass}
-                  onChange={e => setActiveClass(e.target.value)}
-                  className="h-8 w-full sm:w-auto appearance-none rounded border border-zinc-200 bg-white pl-2 pr-7 text-xs font-medium text-zinc-700 outline-none focus:ring-1 focus:ring-primary/40 cursor-pointer">
-                  {classFilters.map(c => (
-                    <option key={c.id} value={c.id}>{c.label} ({c.count})</option>
-                  ))}
+                  value={activeClassMeta.className}
+                  onChange={e => pickFilterClassName(e.target.value)}
+                  className="h-8 w-full appearance-none rounded border border-zinc-200 bg-white pl-2.5 pr-7 text-xs font-medium text-zinc-700 outline-none focus:ring-1 focus:ring-primary/40 cursor-pointer">
+                  {classGroups.map(g => {
+                    const total = g.rows.reduce((s, r) => s + (classCountById[r.id] || 0), 0);
+                    return <option key={g.className} value={g.className}>{g.className} ({total})</option>;
+                  })}
                 </select>
                 <ChevronDown className="size-3.5 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {classFilters.map(c => (
-                  <button key={c.id} onClick={() => setActiveClass(String(c.id))}
-                    className={`px-2.5 py-1.5 rounded-md text-[10px] font-semibold uppercase tracking-wider transition-colors ${
-                      String(activeClass) === String(c.id)
-                        ? 'bg-primary/10 text-primary ring-1 ring-primary/20'
-                        : 'bg-white text-zinc-500 ring-1 ring-zinc-200 hover:bg-zinc-50 hover:text-zinc-700'
-                    }`}>
-                    {c.label} <span className="ml-1 opacity-80 tabular-nums">{c.count}</span>
-                  </button>
-                ))}
-              </div>
-            )}
+              {/* Section - only when the chosen class has sections */}
+              {activeGroup?.hasSections && (
+                <div className="relative w-full sm:w-40">
+                  <select
+                    value={String(activeClass)}
+                    onChange={e => setActiveClass(e.target.value)}
+                    className="h-8 w-full appearance-none rounded border border-zinc-200 bg-white pl-2.5 pr-7 text-xs font-medium text-zinc-700 outline-none focus:ring-1 focus:ring-primary/40 cursor-pointer">
+                    {activeGroup.rows.map(r => (
+                      <option key={r.id} value={r.id}>Section {r.section} ({classCountById[r.id] || 0})</option>
+                    ))}
+                  </select>
+                  <ChevronDown className="size-3.5 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -552,7 +626,7 @@ export default function UserTab({ data, fetchData, user }) {
                     }`}>{u.role}</span>
                   </td>
                   <td className="px-5 py-4 text-xs text-zinc-700">
-                    {isStudent && cls ? `${cls.className}${u.section ? ` - ${u.section}` : ''}`
+                    {isStudent && cls ? `${cls.className}${(cls.section || u.section) ? ` - ${cls.section || u.section}` : ''}`
                       : isTeacher ? (teacherSubjectNames(u.id) || <span className="italic text-zinc-400">Unassigned</span>)
                       : '-'}
                   </td>
@@ -596,7 +670,7 @@ export default function UserTab({ data, fetchData, user }) {
         const vCls = data.classes.find(c => c.id === u.class_id);
         const vSubjects = teacherSubjectNames(u.id);
         const vAssignment = vIsStudent
-          ? (vCls ? `${vCls.className}${u.section ? ` - ${u.section}` : ''}` : '-')
+          ? (vCls ? `${vCls.className}${(vCls.section || u.section) ? ` - ${vCls.section || u.section}` : ''}` : '-')
           : '-';
         return (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 backdrop-blur-sm p-4">
@@ -816,10 +890,30 @@ export default function UserTab({ data, fetchData, user }) {
               {isStudentRole && (
                 <Section title="Academic Details">
                   <Grid>
-                    <Field label="Class Assignment" type="select" value={form.class_id} onChange={v => setForm({ ...form, class_id: v })}
-                      options={[{ value: '', label: 'Select class...' }, ...data.classes.map(c => ({
-                        value: c.id, label: `${c.className}${c.section ? ' - ' + c.section : ''}`
-                      }))]} />
+                    {/* Class Assignment - Pattern B: class, then section (only
+                        when the chosen class has sections). */}
+                    <div className="flex flex-col">
+                      <label className="text-xs font-medium text-zinc-600 mb-1.5 flex items-center gap-1">Class Assignment</label>
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <div className="relative flex-1 min-w-0">
+                          <select value={formClassMeta.className} onChange={e => pickFormClassName(e.target.value)}
+                            className="w-full rounded-md border border-zinc-200 bg-white px-3 h-9 text-sm text-zinc-900 appearance-none cursor-pointer pr-8 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-colors">
+                            <option value="">Select class...</option>
+                            {classGroups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
+                          </select>
+                          <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        </div>
+                        {formGroup?.hasSections && (
+                          <div className="relative flex-1 min-w-0">
+                            <select value={String(form.class_id || '')} onChange={e => pickFormSectionId(e.target.value)}
+                              className="w-full rounded-md border border-zinc-200 bg-white px-3 h-9 text-sm text-zinc-900 appearance-none cursor-pointer pr-8 focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 transition-colors">
+                              {formGroup.rows.map(r => <option key={r.id} value={r.id}>Section {r.section}</option>)}
+                            </select>
+                            <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          </div>
+                        )}
+                      </div>
+                    </div>
                     <Field label="Roll Number" value={form.roll_no} onChange={v => setForm({ ...form, roll_no: v })} hint="Unique within the class, for this academic year" />
                     <Field label="Admission Number" value={form.admission_no} onChange={v => setForm({ ...form, admission_no: v })} />
                     <Field label="Admission Date" type="date" value={form.admission_date} onChange={v => setForm({ ...form, admission_date: v })} hint="DD/MM/YYYY" />

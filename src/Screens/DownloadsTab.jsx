@@ -7,6 +7,27 @@ import { API_BASE_URL } from '../apiConfig';
 
 const SELECT_CLS = "h-9 rounded-md border border-zinc-200 bg-white pl-3 pr-8 text-sm text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 appearance-none cursor-pointer transition-colors";
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat `classes` rows by class name. A no-section
+// class is a single row with section null/empty.
+function groupClassRows(classes = []) {
+  const map = new Map();
+  (classes || []).forEach(c => {
+    if (!map.has(c.className)) map.set(c.className, []);
+    map.get(c.className).push(c);
+  });
+  const groups = Array.from(map.entries()).map(([className, rows]) => ({
+    className,
+    rows: [...rows].sort((x, y) => _natCmp(x.section || '', y.section || '')),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
+
 const fmtWhen = (v) => {
   if (!v) return '';
   // MySQL sends "YYYY-MM-DD HH:MM:SS" with no zone. It's stored in UTC,
@@ -46,36 +67,99 @@ function YearSelect({ years, value, onChange, w = "w-full sm:w-48" }) {
   );
 }
 
+// Pattern B scope picker. `onChange` receives the final scope STRING (not an
+// event). It emits one of:
+//   all | students | teachers | other
+//   class:<id>              -> one specific section
+//   classes:<id,id,…>       -> a whole class = every one of its sections
+// Pick a class -> whole class (all sections). Pick a section -> that one only.
 function ScopeSelect({ classes, value, onChange, studentsOnly, noOther }) {
+  const groups = useMemo(() => groupClassRows(classes), [classes]);
+  const v = value || 'all';
+
+  // --- Derive the current kind / class / section from the scope string ---
+  let kind = studentsOnly ? 'students' : 'all';
+  if (!studentsOnly) {
+    if (v === 'teachers') kind = 'teachers';
+    else if (v === 'other') kind = 'other';
+    else if (v === 'students' || v.startsWith('class:') || v.startsWith('classes:')) kind = 'students';
+    else kind = 'all';
+  }
+  let className = '';
+  let sectionId = '';
+  let specificSection = false;
+  if (v.startsWith('classes:')) {
+    const firstId = parseInt(v.slice(8).split(',')[0], 10);
+    const c = classes.find(x => Number(x.id) === firstId);
+    className = c ? c.className : '';
+  } else if (v.startsWith('class:')) {
+    const id = parseInt(v.slice(6), 10);
+    const c = classes.find(x => Number(x.id) === id);
+    className = c ? c.className : '';
+    sectionId = String(id);
+    specificSection = true;
+  }
+  const activeGroup = groups.find(g => g.className === className) || null;
+
+  // --- Emitters ---
+  const emitKind = (k) => onChange(k === 'students' ? (studentsOnly ? 'all' : 'students') : k);
+  const emitClassName = (name) => {
+    if (!name) { onChange(studentsOnly ? 'all' : 'students'); return; } // All classes
+    const g = groups.find(x => x.className === name);
+    if (!g) { onChange(studentsOnly ? 'all' : 'students'); return; }
+    // Default to the WHOLE class: all sections (or the sole no-section row).
+    if (g.hasSections) onChange('classes:' + g.rows.map(r => r.id).join(','));
+    else onChange('class:' + g.rows[0].id);
+  };
+  const emitSection = (id) => {
+    if (!id) { // "All sections" -> whole class
+      if (activeGroup) onChange('classes:' + activeGroup.rows.map(r => r.id).join(','));
+      return;
+    }
+    onChange('class:' + id);
+  };
+
+  const showClass = kind === 'students';
+
   return (
     <div className="flex flex-col gap-1">
       <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">Download</label>
-      <div className="relative">
-        <select value={value} onChange={onChange} className={`${SELECT_CLS} w-full sm:w-56`}>
-          {studentsOnly ? (
-            <>
-              <option value="all">All classes</option>
-              {classes.map(c => (
-                <option key={c.id} value={`class:${c.id}`}>
-                  {c.className}{c.section ? ` ${c.section}` : ''}
-                </option>
-              ))}
-            </>
-          ) : (
-            <>
+      <div className="flex flex-col sm:flex-row gap-2">
+        {/* Scope / group - hidden for students-only exports (marks) */}
+        {!studentsOnly && (
+          <div className="relative w-full sm:w-auto">
+            <select value={kind} onChange={e => emitKind(e.target.value)} className={`${SELECT_CLS} w-full sm:w-52`}>
               <option value="all">Everything (students + {noOther ? 'teachers' : 'staff'})</option>
-              <option value="students">Students - All classes</option>
-              {classes.map(c => (
-                <option key={c.id} value={`class:${c.id}`}>
-                  Students - {c.className}{c.section ? ` ${c.section}` : ''}
-                </option>
-              ))}
+              <option value="students">Students</option>
               <option value="teachers">Teachers</option>
               {!noOther && <option value="other">Other staff</option>}
-            </>
-          )}
-        </select>
-        <ChevronDown className="size-3.5 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            </select>
+            <ChevronDown className="size-3.5 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
+        )}
+
+        {/* Class - shown when exporting students */}
+        {showClass && (
+          <div className="relative w-full sm:w-auto">
+            <select value={className} onChange={e => emitClassName(e.target.value)} className={`${SELECT_CLS} w-full sm:w-44`}>
+              <option value="">All classes</option>
+              {groups.map(g => <option key={g.className} value={g.className}>{g.className}</option>)}
+            </select>
+            <ChevronDown className="size-3.5 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
+        )}
+
+        {/* Section - only when the chosen class has sections. "All sections"
+            keeps the whole class (each section as its own heading). */}
+        {showClass && activeGroup?.hasSections && (
+          <div className="relative w-full sm:w-auto">
+            <select value={specificSection ? sectionId : ''} onChange={e => emitSection(e.target.value)} className={`${SELECT_CLS} w-full sm:w-40`}>
+              <option value="">All sections</option>
+              {activeGroup.rows.map(r => <option key={r.id} value={r.id}>Section {r.section}</option>)}
+            </select>
+            <ChevronDown className="size-3.5 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          </div>
+        )}
       </div>
     </div>
   );
@@ -452,7 +536,7 @@ export default function DownloadsTab({ data, user }) {
               </div>
             </div>
             <div className="flex flex-col sm:flex-row sm:items-end gap-3">
-              <ScopeSelect classes={classes} value={usrScope} onChange={e => { setUsrScope(e.target.value); setUsrDone(false); }} />
+              <ScopeSelect classes={classes} value={usrScope} onChange={v => { setUsrScope(v); setUsrDone(false); }} />
               <button onClick={downloadUsers} disabled={usrBusy || !usrYear}
                 className="h-9 px-4 rounded-md bg-primary hover:bg-primary/90 disabled:bg-zinc-200 disabled:text-zinc-400 text-white text-xs font-semibold inline-flex items-center gap-2 shadow-sm transition-colors disabled:cursor-not-allowed whitespace-nowrap">
                 {usrBusy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
@@ -504,7 +588,7 @@ export default function DownloadsTab({ data, user }) {
               </div>
             </div>
             <div className="flex flex-col sm:flex-row sm:items-end gap-3">
-              <ScopeSelect classes={classes} value={attScope} onChange={e => { setAttScope(e.target.value); setAttDone(false); }} />
+              <ScopeSelect classes={classes} value={attScope} onChange={v => { setAttScope(v); setAttDone(false); }} />
               <button onClick={downloadAttendance} disabled={attBusy || !attYear}
                 className="h-9 px-4 rounded-md bg-primary hover:bg-primary/90 disabled:bg-zinc-200 disabled:text-zinc-400 text-white text-xs font-semibold inline-flex items-center gap-2 shadow-sm transition-colors disabled:cursor-not-allowed whitespace-nowrap">
                 {attBusy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
@@ -557,7 +641,7 @@ export default function DownloadsTab({ data, user }) {
               </div>
             </div>
             <div className="flex flex-col sm:flex-row sm:items-end gap-3">
-              <ScopeSelect classes={classes} studentsOnly value={mkScope} onChange={e => { setMkScope(e.target.value); setMkDone(false); }} />
+              <ScopeSelect classes={classes} studentsOnly value={mkScope} onChange={v => { setMkScope(v); setMkDone(false); }} />
               <button onClick={downloadMarks} disabled={mkBusy || !mkYear}
                 className="h-9 px-4 rounded-md bg-primary hover:bg-primary/90 disabled:bg-zinc-200 disabled:text-zinc-400 text-white text-xs font-semibold inline-flex items-center gap-2 shadow-sm transition-colors disabled:cursor-not-allowed whitespace-nowrap">
                 {mkBusy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}
@@ -610,7 +694,7 @@ export default function DownloadsTab({ data, user }) {
               </div>
             </div>
             <div className="flex flex-col sm:flex-row sm:items-end gap-3">
-              <ScopeSelect classes={classes} noOther value={pfScope} onChange={e => { setPfScope(e.target.value); setPfDone(false); }} />
+              <ScopeSelect classes={classes} noOther value={pfScope} onChange={v => { setPfScope(v); setPfDone(false); }} />
               <button onClick={downloadPerformance} disabled={pfBusy || !pfYear}
                 className="h-9 px-4 rounded-md bg-primary hover:bg-primary/90 disabled:bg-zinc-200 disabled:text-zinc-400 text-white text-xs font-semibold inline-flex items-center gap-2 shadow-sm transition-colors disabled:cursor-not-allowed whitespace-nowrap">
                 {pfBusy ? <Loader2 className="size-4 animate-spin" /> : <Download className="size-4" />}

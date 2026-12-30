@@ -2,6 +2,28 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Trash2, Search, UserCircle2, GraduationCap, ChevronDown, RotateCcw, Info, UserX } from 'lucide-react';
 import { API_BASE_URL } from '../apiConfig';
 
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat `classes` rows by class name. A no-section
+// class is a single row with section null/empty. `hasSections` drives whether
+// a section dropdown is shown.
+function groupClassRows(classes = []) {
+  const map = new Map();
+  (classes || []).forEach(c => {
+    if (!map.has(c.className)) map.set(c.className, []);
+    map.get(c.className).push(c);
+  });
+  const groups = Array.from(map.entries()).map(([className, rows]) => ({
+    className,
+    rows: [...rows].sort((x, y) => _natCmp(x.section || '', y.section || '')),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
+
 // =====================================================================
 //  InactiveTab - the same filtering UI as the Users tab (role tabs +
 //  class filter + search), but scoped to status === 'inactive'. These
@@ -46,6 +68,34 @@ export default function InactiveTab({ data, fetchData, user }) {
     if (classFilters.length === 0) return false;
     return activeRoleTab.toLowerCase().includes('student');
   }, [classFilters, activeRoleTab]);
+
+  // ---- Pattern B (class, then section) --------------------------------
+  // `activeClass` still holds a single class_id, so all filtering is unchanged.
+  // Only classes/sections that actually have inactive students are listed
+  // (mirrors the old count>0 chip filter).
+  const classCountById = useMemo(() => {
+    const m = {};
+    inactiveUsers.forEach(u => { if (u.class_id) m[u.class_id] = (m[u.class_id] || 0) + 1; });
+    return m;
+  }, [inactiveUsers]);
+  const classGroups = useMemo(() => (
+    groupClassRows(data.classes)
+      .map(g => ({ ...g, rows: g.rows.filter(r => (classCountById[r.id] || 0) > 0) }))
+      .filter(g => g.rows.length > 0)
+      .map(g => ({ ...g, hasSections: g.rows.some(r => r.section) }))
+  ), [data.classes, classCountById]);
+  const activeClassMeta = useMemo(() => {
+    const c = (data.classes || []).find(x => String(x.id) === String(activeClass));
+    return c ? { className: c.className, section: c.section || '' } : { className: '', section: '' };
+  }, [data.classes, activeClass]);
+  const activeGroup = useMemo(
+    () => classGroups.find(g => g.className === activeClassMeta.className) || null,
+    [classGroups, activeClassMeta]
+  );
+  const pickFilterClassName = (className) => {
+    const g = classGroups.find(x => x.className === className);
+    if (g) setActiveClass(String(g.rows[0].id));
+  };
 
   // Keep a valid class selected when the student class filter is showing.
   useEffect(() => {
@@ -124,7 +174,6 @@ export default function InactiveTab({ data, fetchData, user }) {
     setBusyId(null);
   };
 
-  const useDropdown = classFilters.length > 6;
   const firstColHeader = useMemo(() => {
     const tab = (activeRoleTab || '').toLowerCase();
     if (tab === 'all') return 'Roll / S.No';
@@ -181,32 +230,35 @@ export default function InactiveTab({ data, fetchData, user }) {
         </div>
 
         {showClassFilter && (
-          <div className="flex items-center gap-3 flex-wrap bg-zinc-50/50 p-2.5 rounded-md ring-1 ring-black/5">
-            <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-zinc-500 uppercase tracking-wider pl-1">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-3 bg-zinc-50/50 p-2.5 rounded-md ring-1 ring-black/5">
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-semibold text-zinc-500 uppercase tracking-wider pl-1 shrink-0">
               <GraduationCap className="size-3.5 shrink-0" /> Class Filter
             </span>
-            {useDropdown ? (
-              <div className="relative w-full sm:w-auto">
-                <select value={activeClass} onChange={e => setActiveClass(e.target.value)}
-                  className="h-8 w-full sm:w-auto appearance-none rounded border border-zinc-200 bg-white pl-2 pr-7 text-xs font-medium text-zinc-700 outline-none focus:ring-1 focus:ring-primary/40 cursor-pointer">
-                  {classFilters.map(c => (<option key={c.id} value={c.id}>{c.label} ({c.count})</option>))}
+            <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+              {/* Class */}
+              <div className="relative w-full sm:w-44">
+                <select value={activeClassMeta.className} onChange={e => pickFilterClassName(e.target.value)}
+                  className="h-8 w-full appearance-none rounded border border-zinc-200 bg-white pl-2.5 pr-7 text-xs font-medium text-zinc-700 outline-none focus:ring-1 focus:ring-primary/40 cursor-pointer">
+                  {classGroups.map(g => {
+                    const total = g.rows.reduce((s, r) => s + (classCountById[r.id] || 0), 0);
+                    return <option key={g.className} value={g.className}>{g.className} ({total})</option>;
+                  })}
                 </select>
                 <ChevronDown className="size-3.5 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
               </div>
-            ) : (
-              <div className="flex flex-wrap gap-2">
-                {classFilters.map(c => (
-                  <button key={c.id} onClick={() => setActiveClass(String(c.id))}
-                    className={`px-2.5 py-1.5 rounded-md text-[10px] font-semibold uppercase tracking-wider transition-colors ${
-                      String(activeClass) === String(c.id)
-                        ? 'bg-primary/10 text-primary ring-1 ring-primary/20'
-                        : 'bg-white text-zinc-500 ring-1 ring-zinc-200 hover:bg-zinc-50 hover:text-zinc-700'
-                    }`}>
-                    {c.label} <span className="ml-1 opacity-80 tabular-nums">{c.count}</span>
-                  </button>
-                ))}
-              </div>
-            )}
+              {/* Section - only when the chosen class has sections */}
+              {activeGroup?.hasSections && (
+                <div className="relative w-full sm:w-40">
+                  <select value={String(activeClass)} onChange={e => setActiveClass(e.target.value)}
+                    className="h-8 w-full appearance-none rounded border border-zinc-200 bg-white pl-2.5 pr-7 text-xs font-medium text-zinc-700 outline-none focus:ring-1 focus:ring-primary/40 cursor-pointer">
+                    {activeGroup.rows.map(r => (
+                      <option key={r.id} value={r.id}>Section {r.section} ({classCountById[r.id] || 0})</option>
+                    ))}
+                  </select>
+                  <ChevronDown className="size-3.5 text-zinc-400 absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none" />
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>
@@ -258,7 +310,7 @@ export default function InactiveTab({ data, fetchData, user }) {
                     }`}>{u.role}</span>
                   </td>
                   <td className="px-5 py-4 text-xs text-zinc-700">
-                    {isStudent && cls ? `${cls.className}${u.section ? ` - ${u.section}` : ''}`
+                    {isStudent && cls ? `${cls.className}${(cls.section || u.section) ? ` - ${cls.section || u.section}` : ''}`
                       : isTeacher ? (teacherSubjectNames(u.id) || <span className="italic text-zinc-400">Unassigned</span>)
                       : '-'}
                   </td>

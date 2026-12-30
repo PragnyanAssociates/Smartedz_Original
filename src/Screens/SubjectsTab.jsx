@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Plus, Edit, Trash2, X, BookOpen, Loader2, Check, CalendarDays, FileText, Info } from 'lucide-react';
 import { API_BASE_URL } from '../apiConfig';
 
@@ -17,6 +17,28 @@ import { API_BASE_URL } from '../apiConfig';
 // so the Subjects tab opens already-correct with no loading flash or layout
 // shift. A background refresh still runs to pick up any changes.
 const SCOPE_CACHE = {};
+
+// Natural, number-aware compare so "Class 2" sorts before "Class 10".
+const _natCmp = (a, b) =>
+  String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true, sensitivity: 'base' });
+
+// Pattern B helper: group the flat `classes` rows by class name. A no-section
+// class is a single row with section null/empty. `hasSections` drives whether
+// the section chips are shown under the class.
+function groupClassRows(classes = []) {
+  const map = new Map();
+  (classes || []).forEach(c => {
+    if (!map.has(c.className)) map.set(c.className, []);
+    map.get(c.className).push(c);
+  });
+  const groups = Array.from(map.entries()).map(([className, rows]) => ({
+    className,
+    rows: [...rows].sort((x, y) => _natCmp(x.section || '', y.section || '')),
+    hasSections: rows.some(r => r.section)
+  }));
+  groups.sort((a, b) => _natCmp(a.className, b.className));
+  return groups;
+}
 
 export default function SubjectsTab({ data, fetchData, user }) {
   const instId = user?.institutionId;
@@ -97,6 +119,25 @@ export default function SubjectsTab({ data, fetchData, user }) {
     setClassIds(prev =>
       prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]
     );
+  };
+
+  // ---- Pattern B grouping for the assign-to-classes picker ------------
+  // Still a MULTI-select (a subject can be taught in specific sections), but
+  // the class rows are now grouped under their class name, with a class-level
+  // toggle that selects/clears all of that class's sections at once. The saved
+  // value is unchanged - an array of class_ids.
+  const classGroups = useMemo(() => groupClassRows(data.classes), [data.classes]);
+  const setClassRows = (rowIds, on) => {
+    setClassIds(prev => {
+      const set = new Set(prev);
+      rowIds.forEach(id => { if (on) set.add(String(id)); else set.delete(String(id)); });
+      return Array.from(set);
+    });
+  };
+  const toggleWholeClass = (g) => {
+    const rowIds = g.rows.map(r => String(r.id));
+    const allOn = rowIds.every(id => classIds.includes(id));
+    setClassRows(rowIds, !allOn);
   };
 
   const handleSave = async () => {
@@ -338,20 +379,54 @@ export default function SubjectsTab({ data, fetchData, user }) {
                     No classes created yet. Add classes in the Classes tab first.
                   </p>
                 ) : (
-                  <div className="flex flex-wrap gap-2">
-                    {data.classes.map(c => {
-                      const id = String(c.id);
-                      const selected = classIds.includes(id);
+                  <div className="space-y-2.5">
+                    {classGroups.map(g => {
+                      const rowIds = g.rows.map(r => String(r.id));
+                      const allOn  = rowIds.every(id => classIds.includes(id));
+                      const someOn = rowIds.some(id => classIds.includes(id));
                       return (
-                        <button type="button" key={c.id} onClick={() => toggleClass(c.id)}
-                          className={`px-2.5 py-1.5 rounded-md text-[10px] font-semibold tracking-wide transition-colors flex items-center gap-1.5 ${
-                            selected
-                              ? 'bg-primary text-white ring-1 ring-primary'
-                              : 'bg-white text-zinc-600 ring-1 ring-zinc-200 hover:bg-zinc-50'
-                          }`}>
-                          {selected && <Check className="size-3" />}
-                          {classLabel(c)}
-                        </button>
+                        <div key={g.className} className="rounded-md ring-1 ring-black/5 bg-white p-2.5">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            {/* Class-level toggle: for a no-section class this is the
+                                whole thing; for a sectioned class it selects / clears
+                                every section at once. */}
+                            <button type="button" onClick={() => toggleWholeClass(g)}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-semibold tracking-wide transition-colors ${
+                                allOn ? 'bg-primary text-white ring-1 ring-primary'
+                                : someOn ? 'bg-primary/10 text-primary ring-1 ring-primary/30'
+                                : 'bg-zinc-50 text-zinc-600 ring-1 ring-zinc-200 hover:bg-zinc-100'
+                              }`}>
+                              {allOn && <Check className="size-3" />}
+                              {g.className}
+                              {g.hasSections && <span className="font-normal opacity-70">· {g.rows.length} sec</span>}
+                            </button>
+                            {g.hasSections && (
+                              <button type="button" onClick={() => toggleWholeClass(g)}
+                                className="text-[10px] font-semibold text-zinc-400 hover:text-primary transition-colors shrink-0">
+                                {allOn ? 'Clear class' : 'Select all sections'}
+                              </button>
+                            )}
+                          </div>
+                          {g.hasSections && (
+                            <div className="flex flex-wrap gap-1.5 mt-2">
+                              {g.rows.map(r => {
+                                const id = String(r.id);
+                                const selected = classIds.includes(id);
+                                return (
+                                  <button type="button" key={r.id} onClick={() => toggleClass(r.id)}
+                                    className={`px-2.5 py-1 rounded text-[10px] font-semibold tracking-wide transition-colors flex items-center gap-1 ${
+                                      selected
+                                        ? 'bg-primary text-white ring-1 ring-primary'
+                                        : 'bg-white text-zinc-600 ring-1 ring-zinc-200 hover:bg-zinc-50'
+                                    }`}>
+                                    {selected && <Check className="size-3" />}
+                                    Section {r.section}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
                       );
                     })}
                   </div>
