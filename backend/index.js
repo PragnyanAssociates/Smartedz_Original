@@ -6094,13 +6094,13 @@ app.get('/api/admin/reports/class-summaries/:instId', async (req, res) => {
 // after
 async function buildReportCard(studentId, yearId = null) {
     const [sRows] = await db.execute(
-        `SELECT u.id, u.name, u.roll_no, u.admission_no, u.class_id, u.section,
-                u.institutionId, c.className
-           FROM users u
-           LEFT JOIN classes c ON c.id = u.class_id
-          WHERE u.id = ?`,
-        [studentId]
-    );
+    `SELECT u.id, u.name, u.roll_no, u.admission_no, u.class_id,
+            u.institutionId, c.className, c.section
+       FROM users u
+       LEFT JOIN classes c ON c.id = u.class_id
+      WHERE u.id = ?`,
+    [studentId]
+);
     if (sRows.length === 0) return null;
     const student = sRows[0];
  

@@ -3,7 +3,7 @@ import { API_BASE_URL } from '../../apiConfig';
 import {
   ArrowLeft, Library as LibraryIcon, Folder, FolderPlus, Upload, Download, Eye, Trash2, Edit,
   X, Loader2, Save, ChevronDown, ChevronRight, FileText, FileSpreadsheet, File as FileIcon,
-  Search, HelpCircle, ShieldCheck, Layers, ImagePlus, ExternalLink
+  Search, HelpCircle, ShieldCheck, Layers, ImagePlus
 } from 'lucide-react';
 
 // =====================================================================
@@ -11,8 +11,20 @@ import {
 //   One library per SYLLABUS TYPE. Folders (class + subject) hold
 //   textbooks and materials (PDF, Word, Excel) shown as cover cards.
 //   Folders and files can carry a cover image; files can be renamed.
+//
+//   SECTIONS
+//     1. Constants & helpers
+//     2. CoverThumb / CoverPicker
+//     3. SyllabusLibrary (folder list)
+//     4. FolderModal
+//     5. FolderView (files inside a folder)
+//     6. FileModal
+//     7. LibraryHelp
 // =====================================================================
 
+// =====================================================================
+//  1. Constants & helpers
+// =====================================================================
 const MAX_MB = 50;
 const ACCEPT = '.pdf,.doc,.docx,.xls,.xlsx';
 const ALLOWED = ['pdf', 'doc', 'docx', 'xls', 'xlsx'];
@@ -86,6 +98,10 @@ const EXT_STYLE = {
   xlsx: { icon: FileSpreadsheet, wrap: 'bg-emerald-50', fg: 'text-emerald-600' },
 };
 
+// =====================================================================
+//  2. CoverThumb / CoverPicker
+// =====================================================================
+
 // A cover thumbnail (portrait) - the image if there is one, else a tinted
 // placeholder with the file-type icon. Used by both file and folder cards.
 function CoverThumb({ cover, ext, folder, index }) {
@@ -147,6 +163,9 @@ function CoverPicker({ value, onChange }) {
   );
 }
 
+// =====================================================================
+//  3. SyllabusLibrary (folder list)
+// =====================================================================
 export default function SyllabusLibrary({
   user, canEdit, classes, subjects, subjectClasses,
   syllabusType, filterClass, onClassChange, onBack
@@ -401,7 +420,7 @@ export default function SyllabusLibrary({
 }
 
 // =====================================================================
-//  Create / edit a folder (class + subject + name + cover)
+//  4. FolderModal - create / edit a folder (class + subject + name + cover)
 // =====================================================================
 function FolderModal({ editing, syllabusType, classes, subjects, subjectClasses, defaultClassId, onClose, onSaved }) {
   const [classId, setClassId]     = useState(editing ? String(editing.class_id) : String(defaultClassId || ''));
@@ -549,7 +568,7 @@ function FolderModal({ editing, syllabusType, classes, subjects, subjectClasses,
 }
 
 // =====================================================================
-//  Inside a folder: file cover cards + upload / preview / rename / delete
+//  5. FolderView - file cover cards + upload / preview / rename / delete
 // =====================================================================
 function FolderView({ folder, canEdit, onBack, onChanged }) {
   const [files, setFiles]       = useState([]);
@@ -558,7 +577,6 @@ function FolderView({ folder, canEdit, onBack, onChanged }) {
   const [busyId, setBusyId]     = useState(null);
   const [dragOver, setDragOver] = useState(false);
   const [fileModal, setFileModal] = useState(null); // { file } | null
-  const [preview, setPreview]   = useState(null);    // { name, url } | null
   const inputRef = useRef(null);
 
   const load = useCallback(async () => {
@@ -609,20 +627,20 @@ function FolderView({ folder, canEdit, onBack, onChanged }) {
     return res.blob();
   };
 
-  // View in an in-app modal (reliable - avoids the blank pop-up tab).
+  // View opens the PDF in a new browser tab, which renders it in the browser's
+  // own full viewer - reliable on both laptop and mobile. This mirrors the
+  // normal Library screen; the embedded in-app viewer was dropped because it
+  // rendered PDFs in a narrow strip under mobile / responsive layouts.
   const viewFile = async (file) => {
     setBusyId(file.id);
     try {
       const blob = await fetchBlob(file, true);
       const url = URL.createObjectURL(new Blob([blob], { type: 'application/pdf' }));
-      setPreview({ name: file.file_name, url });
+      window.open(url, '_blank');
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
     } catch (e) { alert(e.message); }
     setBusyId(null);
   };
-  const closePreview = () => {
-    setPreview(p => { if (p?.url) URL.revokeObjectURL(p.url); return null; });
-  };
-  useEffect(() => () => { if (preview?.url) URL.revokeObjectURL(preview.url); }, [preview]);
 
   const downloadFile = async (file) => {
     setBusyId(file.id);
@@ -740,31 +758,12 @@ function FolderView({ folder, canEdit, onBack, onChanged }) {
           onClose={() => setFileModal(null)}
           onSaved={() => { setFileModal(null); load(); onChanged(); }} />
       )}
-
-      {preview && (
-        <div className="fixed inset-0 z-[100] flex flex-col bg-zinc-900/80 backdrop-blur-sm p-3 sm:p-6">
-          <div className="flex items-center justify-between gap-3 mb-3 text-white shrink-0">
-            <span className="font-semibold text-sm truncate">{preview.name}</span>
-            <div className="flex items-center gap-2 shrink-0">
-              <a href={preview.url} target="_blank" rel="noreferrer"
-                className="h-8 px-3 bg-white/10 hover:bg-white/20 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors">
-                <ExternalLink className="size-3.5" /> New tab
-              </a>
-              <button onClick={closePreview}
-                className="h-8 px-3 bg-white/10 hover:bg-white/20 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-colors">
-                <X className="size-4" /> Close
-              </button>
-            </div>
-          </div>
-          <iframe src={preview.url} title={preview.name} className="flex-1 w-full rounded-lg bg-white border-0" />
-        </div>
-      )}
     </div>
   );
 }
 
 // =====================================================================
-//  Rename a file / set its cover
+//  6. FileModal - rename a file / set its cover
 // =====================================================================
 function FileModal({ file, onClose, onSaved }) {
   const [name, setName]       = useState(stripExt(file.file_name));
@@ -833,7 +832,7 @@ function FileModal({ file, onClose, onSaved }) {
 }
 
 // =====================================================================
-//  LibraryHelp
+//  7. LibraryHelp
 // =====================================================================
 const GUIDES = {
   manage: {

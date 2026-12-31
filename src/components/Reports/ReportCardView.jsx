@@ -42,6 +42,21 @@ const asUtcIso = (v) => {
   return /[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s + 'Z';
 };
 
+// Build the "Class 2 - A" label from whatever the backend sends. It may give
+// a separate section (section / class_section), or bake it into one label
+// (class_group / class). We show the name plus section when both are present,
+// and fall back to a combined label otherwise. If only the bare class name
+// comes through with no section anywhere, the section can't be shown here —
+// the backend needs to include it in the report-card payload.
+const classDisplay = (student = {}) => {
+  const name = student.className || student.class_name || '';
+  const section = student.section || student.class_section || '';
+  if (name && section) return `${name} - ${section}`;
+  const group = student.class_group || student.class || '';
+  if (group) return group;              // already a full label (may include the section)
+  return name || '-';
+};
+
 export function LastPrintedStamp({ studentId, className = '' }) {
   const { user } = useAuth();
   const [info, setInfo] = useState(null);
@@ -239,7 +254,7 @@ export default function ReportCardView({ card, batch = false }) {
       <div className="bg-zinc-50 rounded-lg border border-zinc-200 p-4 sm:p-5 mb-8">
         <div className="rc-info-grid grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3 text-sm">
           <InfoRow label="Name"  value={student.name} />
-          <InfoRow label="Class" value={`${student.className || '-'}${student.section ? ' - ' + student.section : ''}`} />
+          <InfoRow label="Class" value={classDisplay(student)} />
           <InfoRow label="Roll No" value={student.roll_no || '-'} />
           <InfoRow label="Year" value={academicYear || '-'} />
         </div>
