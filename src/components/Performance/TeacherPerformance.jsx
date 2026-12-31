@@ -240,9 +240,9 @@ export default function TeacherPerformance({ academicYearId = null }) {
         <Selector label="Exam Type" value={examName} onChange={setExamName}
           options={[{ value: 'all', label: 'All Exams' }, ...examOptions]} />
 
-        <div className="flex-1 min-w-[120px]" />
+        <div className="flex-1 min-w-0" />
 
-        <div className="relative w-full sm:w-56 shrink-0">
+        <div className="relative w-full sm:w-48 shrink-0">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 size-4" />
           <input value={query} onChange={e => setQuery(e.target.value)}
             placeholder="Search teacher..."
@@ -568,7 +568,7 @@ function SortControl({ mode, onChange }) {
 
 function Selector({ label, value, onChange, options }) {
   return (
-    <div className="space-y-1.5 w-full sm:w-auto min-w-[150px]">
+    <div className="space-y-1.5 w-full sm:w-auto sm:min-w-[7rem]">
       <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">{label}</label>
       <div className="relative">
         <select value={value} onChange={e => onChange(e.target.value)}

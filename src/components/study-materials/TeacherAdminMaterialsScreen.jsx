@@ -305,15 +305,18 @@ export default function TeacherAdminMaterialsScreen() {
         <MaterialsHelp canEdit={canEdit || isAdmin} />
       </header>
 
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-        <div className="relative w-full sm:w-64 shrink-0">
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative w-full sm:w-52 sm:shrink-0">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400 size-4" />
           <input type="text" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search materials..."
             className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-9 pr-4 text-sm outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 shadow-sm transition-colors placeholder:text-zinc-400" />
         </div>
-        {/* Class + Section + Subject filters */}
-        <div className="grid grid-cols-2 sm:flex sm:flex-row gap-3 w-full sm:w-auto">
-          <div className="relative w-full sm:w-44">
+        {/* Class + Section + Subject + Teacher filters — on desktop they flex and
+            share the middle space (and shrink evenly) so the whole bar stays on a
+            single line and adapts to the screen, even once the Section dropdown
+            appears. On mobile they keep the 2-column grid. */}
+        <div className="grid grid-cols-2 sm:flex sm:flex-1 sm:flex-nowrap gap-3 w-full sm:w-auto sm:min-w-0">
+          <div className="relative w-full sm:flex-1 sm:min-w-0">
             <select value={classFilter} onChange={e => pickClassFilter(e.target.value)}
               className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
               <option value="">All Classes</option>
@@ -323,7 +326,7 @@ export default function TeacherAdminMaterialsScreen() {
           </div>
           {/* Section — only when the chosen class has sections */}
           {activeFilterGroup?.hasSections && (
-            <div className="relative w-full sm:w-40">
+            <div className="relative w-full sm:flex-1 sm:min-w-0">
               <select value={sectionFilter} onChange={e => setSectionFilter(e.target.value)}
                 className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
                 <option value="">All Sections</option>
@@ -332,7 +335,7 @@ export default function TeacherAdminMaterialsScreen() {
               <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             </div>
           )}
-          <div className="relative w-full sm:w-44">
+          <div className="relative w-full sm:flex-1 sm:min-w-0">
             <select value={subjectFilter} onChange={e => setSubjectFilter(e.target.value)}
               className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
               <option value="">All Subjects</option>
@@ -340,7 +343,7 @@ export default function TeacherAdminMaterialsScreen() {
             </select>
             <ChevronDown className="size-4 text-zinc-400 absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
           </div>
-          <div className="relative w-full sm:w-44">
+          <div className="relative w-full sm:flex-1 sm:min-w-0">
             <select value={teacherFilter} onChange={e => setTeacherFilter(e.target.value)}
               className="h-9 w-full bg-white border border-zinc-200 rounded-md pl-3 pr-8 text-sm font-medium text-zinc-700 outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary/40 cursor-pointer appearance-none shadow-sm transition-colors">
               <option value="">All Teachers</option>
@@ -350,7 +353,7 @@ export default function TeacherAdminMaterialsScreen() {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto sm:ml-auto">
+        <div className="flex items-center gap-2 w-full sm:w-auto sm:shrink-0">
           {/* Card / List view toggle — card is the default */}
           <div className="flex items-center gap-1 bg-zinc-100/80 p-1 rounded-md shrink-0">
             <button onClick={() => setView('card')} title="Card view"

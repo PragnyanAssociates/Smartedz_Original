@@ -118,7 +118,7 @@ function TeacherMyPerformance({ user, academicYearId = null }) {
             ...examOptions
           ]} />
 
-        <div className="flex-1 min-w-[100px]" />
+        <div className="flex-1 min-w-0" />
 
         <button onClick={() => setShowAnalysis(true)} disabled={!hasData}
           className="h-9 px-4 inline-flex items-center justify-center gap-2 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 border border-emerald-200 disabled:opacity-50 rounded-md text-xs font-semibold shadow-sm transition-colors shrink-0 w-full sm:w-auto">
@@ -301,7 +301,7 @@ function StudentMyPerformance({ user, academicYearId = null }) {
             ...((data.subjects || []).map(s => ({ value: String(s.id), label: s.name })))
           ]} />
 
-        <div className="flex-1 min-w-[100px]" />
+        <div className="flex-1 min-w-0" />
 
         <button onClick={() => setShowAnalysis(true)} disabled={!me}
           className="h-9 px-4 inline-flex items-center justify-center gap-2 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800 border border-emerald-200 disabled:opacity-50 rounded-md text-xs font-semibold shadow-sm transition-colors shrink-0 w-full sm:w-auto">
@@ -412,7 +412,7 @@ function Stat({ label, value }) {
 
 function Selector({ label, value, onChange, options }) {
   return (
-    <div className="space-y-1.5 w-full sm:w-auto min-w-[150px]">
+    <div className="space-y-1.5 w-full sm:w-auto sm:min-w-[7rem]">
       <label className="text-[10px] font-semibold text-zinc-500 uppercase tracking-wider">{label}</label>
       <div className="relative">
         <select value={value} onChange={e => onChange(e.target.value)}

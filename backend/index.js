@@ -4286,7 +4286,9 @@ app.get('/api/admin/exam-schedules/:instId', async (req, res) => {
     try {
         let sql = `
             SELECT es.id, es.institutionId, es.title, es.subtitle, es.exam_type,
-                   es.class_id, es.section, es.schedule_data,
+                   es.class_id,
+                   COALESCE(NULLIF(c.section, ''), es.section) AS section,
+                   es.schedule_data,
                    es.created_by, es.created_at,
                    c.className,
                    u.name AS created_by_name
@@ -4327,7 +4329,9 @@ app.get('/api/admin/exam-schedules/student/:id', async (req, res) => {
 
         const [rows] = await db.execute(
             `SELECT es.id, es.title, es.subtitle, es.exam_type,
-                    es.class_id, es.section, es.schedule_data,
+                    es.class_id,
+                    COALESCE(NULLIF(c.section, ''), es.section) AS section,
+                    es.schedule_data,
                     es.created_by, es.created_at,
                     c.className,
                     u2.name AS created_by_name
@@ -4427,7 +4431,8 @@ app.get('/api/admin/exams/teacher/:teacherId', async (req, res) => {
 
         let sql, params;
         if (isAdmin) {
-            sql = `SELECT e.*, c.className, sub.name AS subject_name,
+            sql = `SELECT e.*, COALESCE(NULLIF(c.section, ''), e.section) AS section,
+                          c.className, sub.name AS subject_name,
                           u.name AS created_by_name, t.name AS teacher_name,
                           (SELECT COUNT(*) FROM online_exam_attempts a WHERE a.exam_id = e.id) AS submission_count,
                           (SELECT COUNT(*) FROM online_exam_questions q WHERE q.exam_id = e.id) AS question_count
@@ -4440,7 +4445,8 @@ app.get('/api/admin/exams/teacher/:teacherId', async (req, res) => {
                     ORDER BY e.created_at DESC`;
             params = [me.institutionId];
         } else {
-            sql = `SELECT e.*, c.className, sub.name AS subject_name,
+            sql = `SELECT e.*, COALESCE(NULLIF(c.section, ''), e.section) AS section,
+                          c.className, sub.name AS subject_name,
                           u.name AS created_by_name, t.name AS teacher_name,
                           (SELECT COUNT(*) FROM online_exam_attempts a WHERE a.exam_id = e.id) AS submission_count,
                           (SELECT COUNT(*) FROM online_exam_questions q WHERE q.exam_id = e.id) AS question_count
@@ -4471,7 +4477,7 @@ app.get('/api/admin/exams/student/:studentId', async (req, res) => {
 
         const [rows] = await db.execute(
             `SELECT e.id AS exam_id, e.title, e.description, e.time_limit_mins, e.total_marks,
-                    e.class_id, e.section, e.teacher_id, e.status AS exam_status, e.created_at,
+                    e.class_id, COALESCE(NULLIF(c.section, ''), e.section) AS section, e.teacher_id, e.status AS exam_status, e.created_at,
                     c.className, sub.name AS subject_name,
                     cu.name AS created_by_name, t.name AS teacher_name,
                     (SELECT COUNT(*) FROM online_exam_questions q WHERE q.exam_id = e.id) AS question_count,
@@ -9037,7 +9043,8 @@ app.get('/api/admin/ptm/:instId', async (req, res) => {
 
         let sql, params;
         if (isSystemAdmin) {
-            sql = `SELECT p.*, c.className, t.name AS teacher_name, cb.name AS created_by_name
+            sql = `SELECT p.*, COALESCE(NULLIF(c.section, ''), p.section) AS section,
+                          c.className, t.name AS teacher_name, cb.name AS created_by_name
                      FROM ptm_meetings p
                      LEFT JOIN classes c ON c.id = p.class_id
                      LEFT JOIN users t ON t.id = p.teacher_id
@@ -9046,7 +9053,8 @@ app.get('/api/admin/ptm/:instId', async (req, res) => {
                     ORDER BY p.meeting_datetime DESC`;
             params = [instId];
         } else {
-            sql = `SELECT p.*, c.className, t.name AS teacher_name, cb.name AS created_by_name
+            sql = `SELECT p.*, COALESCE(NULLIF(c.section, ''), p.section) AS section,
+                          c.className, t.name AS teacher_name, cb.name AS created_by_name
                      FROM ptm_meetings p
                      LEFT JOIN classes c ON c.id = p.class_id
                      LEFT JOIN users t ON t.id = p.teacher_id
@@ -9072,7 +9080,8 @@ app.get('/api/admin/ptm/student/:studentId', async (req, res) => {
         if (!sameTenant(req, institutionId)) return res.status(403).json({ error: 'This student belongs to another institution.' });
 
         const [rows] = await db.execute(
-            `SELECT p.*, c.className, t.name AS teacher_name, cb.name AS created_by_name
+            `SELECT p.*, COALESCE(NULLIF(c.section, ''), p.section) AS section,
+                    c.className, t.name AS teacher_name, cb.name AS created_by_name
                FROM ptm_meetings p
                LEFT JOIN classes c ON c.id = p.class_id
                LEFT JOIN users t ON t.id = p.teacher_id
@@ -9356,7 +9365,10 @@ app.post('/api/admin/online-classes', memoryUpload.single('videoFile'), async (r
                (institutionId, title, class_type, class_id, subject_id, teacher_id, class_datetime, meet_link, video_data, mime_type, topic, description, created_by)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
-                institutionId, title, class_type, class_id || null, subject_id, teacher_id || null,
+                // "No Teacher" (empty teacher_id) means the creator takes the
+                // class themselves, so fall back to created_by — the column is
+                // NOT NULL. Applies to both live and recorded classes.
+                institutionId, title, class_type, class_id || null, subject_id, teacher_id || created_by,
                 class_datetime, meet_link || null, req.file ? req.file.buffer : null,
                 req.file ? req.file.mimetype : null, topic || null, description || null, created_by
             ]
@@ -9389,7 +9401,9 @@ app.put('/api/admin/online-classes/:id', memoryUpload.single('videoFile'), async
         }
 
         let sql = `UPDATE online_classes SET title=?, class_type=?, class_id=?, subject_id=?, teacher_id=?, class_datetime=?, meet_link=?, topic=?, description=?`;
-        let params = [title, class_type, class_id || null, subject_id, teacher_id || null, class_datetime, meet_link || null, topic || null, description || null];
+        // "No Teacher" (empty teacher_id) means the editor takes it themselves,
+        // so fall back to actor_id — the column is NOT NULL.
+        let params = [title, class_type, class_id || null, subject_id, teacher_id || actor_id, class_datetime, meet_link || null, topic || null, description || null];
 
         if (req.file) {
             sql += `, video_data=?, mime_type=?`;
